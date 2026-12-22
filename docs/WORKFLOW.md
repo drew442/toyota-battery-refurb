@@ -14,6 +14,8 @@ Choose **Practise with fictional records** from Jobs. Check for the amber Practi
 
 **Loose stock.** Check the proposed label against the physical module and edit it if needed. Select **Shelf → Single module or QR** or **Paste labels**. Add as many modules as needed. You do not need a job, a pack or a review form. Select **Screen** and record the readings. Use **Next** to see tests and readings due. Select **Change path** on the module to choose the scope. On the shelf this changes the scope for all loose stock. Start a single job for a different scope on one module.
 
+**Batch intake.** Choose **Register and screen first** to open the first pasted label, or **Register modules** to return to stock. **Save and screen next** stays within that submission. Check the proposed group against the current conditions. Starting a screen separately leaves the group blank. Review shortcuts stay in the same batch and comparison group. For older records without a batch ID, open each label from stock.
+
 **One module.** Open it from a slot, the shelf or **Find serial**. Select **Start single job**. This creates a job for that ID. It keeps earlier readings. For a fitted module you can inspect history or enter existing evidence. Record a move to the shelf after physical removal before you start an individual bench test.
 
 **Pack register.** Select **Packs → Add pack**. Choose 20, 21, 28, 30, 32, 34, 38 or 40 slots. Select **Assign** for an empty slot or **Move** for a module. A move frees its previous slot and keeps its ID. Use the slot view for partial packs. Each pair has two positions. Slot 21 in a 21-slot pack has no partner. Verify the actual block map against the vehicle information.

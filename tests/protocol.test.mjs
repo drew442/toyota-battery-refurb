@@ -88,6 +88,17 @@ async function workshop(t) {
   return post
 }
 
+test('registration batches stay distinct even with identical source and supplied batch IDs', async (t) => {
+  const post = await workshop(t)
+  const row = (label) => ({ label, location: 'Rack', source: 'Trial', batchId: 'm1' })
+  await post({ action: 'add', rows: [row('B'), row('C')] })
+  const state = await post({ action: 'add', rows: [row('D'), row('E')] })
+  assert.deepEqual(
+    state.modules.map((m) => m.batchId),
+    ['m1', 'm2', 'm2', 'm4', 'm4'],
+  )
+})
+
 test('structured F6 order and frozen method survive edits, compare delivered output only', async (t) => {
   const post = await workshop(t)
   await post(method)

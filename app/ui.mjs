@@ -1460,12 +1460,17 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
     }[action]
     if (hint) $('#entry').insertAdjacentHTML('afterbegin', notice(hint, 'warn'))
   }
-  if (action === 'screen' || action === 'decision') {
+  if (action === 'screen' || action === 'decision' || action === 'add') {
     const entry = $('#entry')
     entry.classList.add('quickEntry')
     const bar = document.createElement('div')
     bar.className = 'saveBar'
     bar.append(entry.querySelector('button.primary'))
+    if (action === 'add' && j.start !== 'built' && !j.hold)
+      bar.insertAdjacentHTML(
+        'beforeend',
+        '<button type="submit" data-first="1">Register and screen first</button>',
+      )
     const next = entry.querySelector('[data-next],[data-decide]')
     if (next) bar.append(next)
     entry.append(bar)
@@ -1490,7 +1495,7 @@ function nextLabel() {
   while (taken.has('m' + String(i).padStart(3, '0'))) i++
   return 'M' + String(i).padStart(3, '0')
 }
-function form(a, id) {
+function form(a, id, screenGroup = '') {
   const x = byId(s, id),
     label = x ? ' · ' + x.label : ''
   const show = (t, ...fields) => dialog(t + label, fields.join(''), a, id)
@@ -1757,11 +1762,7 @@ function form(a, id) {
         '<div id="readings" class="stack">' +
           cols(num('v', 'Rested DC · V', false), num('ir', 'AC resistance · mΩ', false)) +
           cols(num('temp', 'Temp · °C', false), opt('location', 'Location', x.location)) +
-          opt(
-            'group',
-            'Group · matched conditions',
-            x.screen?.group || prefs.getItem('group-' + j.id) || '',
-          ) +
+          opt('group', 'Group · matched conditions', screenGroup) +
           '</div>',
         opt('notes', 'Notes'),
         details(
@@ -2811,8 +2812,20 @@ document.addEventListener('submit', async (e) => {
     s = response.state
     j = context(s, command.action === 'job' ? response.focus : j?.id)
     if (modal.open) modal.close()
-    if (edit.action === 'screen' && data.group && !byId(s, edit.id).hold)
-      prefs.setItem('group-' + j.id, data.group)
+    // A retry returns the current workshop, which may include later registrations or moves.
+    if (response.duplicate) {
+      go(command.action === 'add' && j ? 'inventory' : 'home')
+      toast('Already saved. Check the latest record before continuing.')
+      return
+    }
+    if (edit.action === 'add' && e.submitter?.dataset.first) {
+      const first = s.modules.at(-command.rows.length)
+      if (quickAction(first)?.[1] === 'screen') {
+        go('module', first.id)
+        form('screen', first.id)
+        return
+      }
+    }
     if (['deleteJob', 'restoreJob'].includes(edit.action)) go('home')
     else if (edit.action === 'newPack') go('slots', response.focus)
     else if (edit.action === 'singleJob') go('job', response.focus)
@@ -2842,7 +2855,7 @@ document.addEventListener('submit', async (e) => {
     }
     if (edit.action === 'screen' && e.submitter?.dataset.next && !m.hold && nextScreen(m)) {
       const last = m.label
-      form('screen', nextScreen(m).id)
+      form('screen', nextScreen(m).id, m.screen.group)
       $('#entry').insertAdjacentHTML(
         'afterbegin',
         notice('Saved ' + last + '. Verify the new label before entering readings.'),
@@ -2969,10 +2982,13 @@ function comparison(x) {
     ),
   )
 }
+function batchPeers(x) {
+  if (!x.batchId || j.hold) return []
+  return members(s, j).filter((other) => other.id !== x.id && other.batchId === x.batchId)
+}
 function nextDecision(x) {
-  return members(s, j).find(
+  return batchPeers(x).find(
     (other) =>
-      other.id !== x.id &&
       other.grade === 'pending' &&
       !gaps(other, j).length &&
       x.screen &&
@@ -2980,10 +2996,7 @@ function nextDecision(x) {
   )
 }
 function nextScreen(x) {
-  return members(s, j).find(
-    (t) =>
-      t.id !== x.id && isLoose(s, t) && !t.hold && !t.screen && !t.run && !t.wait && t.grade === 'pending',
-  )
+  return batchPeers(x).find((other) => quickAction(other)?.[1] === 'screen')
 }
 function faultPair(record, vehicle = false) {
   const positions = faultPositions(j, record.block, vehicle ? record : null)

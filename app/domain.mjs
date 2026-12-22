@@ -676,8 +676,12 @@ export function apply(s, p, now) {
   }
   if (act === 'add') {
     must(j.start !== 'single' && Array.isArray(p.rows) && p.rows.length > 0, 'Enter one or more modules.')
+    // The first immutable module ID identifies this submission, even when two lots share a name.
+    let batchId
     for (const row of p.rows) {
       const m = buildModule(s, j, row, now)
+      batchId ??= m.id
+      m.batchId = batchId
       record(m, 'registered', now, row, j)
       if (row.concern) problem(m, text(row.concern, 'Concern', 900), now)
     }
