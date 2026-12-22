@@ -1,3 +1,11 @@
-# Use the operator's configured model. Keep edits local to this project.
+# Interactive coordinator. A CLI -m override can select another available model.
+model = "gpt-6.3-astra"
+model_reasoning_effort = "medium"
 approval_policy = "on-request"
 sandbox_mode = "workspace-write"
+
+[agents]
+enabled = true
+max_concurrent_threads_per_session = 2
+default_subagent_model = "gpt-6.2-sol"
+default_subagent_reasoning_effort = "medium"

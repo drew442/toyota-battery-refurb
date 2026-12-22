@@ -41,6 +41,8 @@ From the cloned repository in WSL, inspect the project before marking it trusted
 codex "$(cat docs/START.md)"
 ```
 
+Use **GPT-6.3 Astra at medium reasoning** as coordinator. If unavailable, use GPT-6.2 Sol at medium. See the [CLI commands and agent roles](.codex/agent-guide.md).
+
 [AGENTS.md](AGENTS.md) describes project rules. [Current work](docs/NEXT.md) distinguishes working features, outstanding checks and the next implementation tasks. The project has local skills for procedure review and workshop acceptance. The operator app runs without Codex.
 
 ## What is in this seed

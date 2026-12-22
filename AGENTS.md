@@ -2,6 +2,12 @@
 
 Help one operator answer “Which physical module, where, what evidence, what next?” Start with an empty workshop. Read [README](README.md), [the current milestone](docs/NEXT.md) and only the task-relevant sections of [workflow](docs/WORKFLOW.md) and [evidence](docs/EVIDENCE.md). Local instructions apply to all paths.
 
+## Coordination
+
+Use subagents for independent work that materially shortens delivery or checks a difficult, consequential decision. Work directly for small tasks. See [role selection](.codex/agent-guide.md) when delegating. Assign one writer per file, give a concrete check and limit each handoff to relevant context. No nested delegation. The coordinator integrates and verifies the result. Only the coordinator may commit or publish when requested.
+
+Use simplified technical English. Put the result and next step first. For individual issues use Finding → Evidence → Next action. Assume a qualified operator. Omit routine credentials and warnings. Keep facts that affect a measurement, decision or physical state.
+
 ## How to work
 
 - Inspect Git status, the relevant code and tests before editing. Keep unrelated edits. For a multi-step change, briefly state the operator outcome, implementation order and verification before starting. Implement through verification.
