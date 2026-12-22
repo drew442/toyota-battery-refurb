@@ -1,0 +1,6 @@
+*
+!app
+!app/**
+!scripts
+!scripts/store.mjs
+!package.json

@@ -1,5 +1,4 @@
 /private/*
-!/private/.keep
 /data/
 /backups/
 *.db*
