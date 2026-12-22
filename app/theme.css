@@ -885,3 +885,63 @@ header a {
     display: none;
   }
 }
+
+/* Keep the primary save reachable with a tall form or a small viewport. */
+.quickEntry .saveBar {
+  display: flex;
+  gap: 0.5rem;
+  position: sticky;
+  bottom: 0;
+  background: white;
+  padding: 0.45rem 0;
+  border-top: 1px solid var(--line);
+}
+.quickEntry .saveBar button {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.quickEntry .saveBar button[data-next],
+.quickEntry .saveBar button[data-decide] {
+  flex: 1.6;
+}
+.quickEntry #error:empty {
+  display: none;
+}
+.quickEntry :is(input, select, textarea, #error) {
+  scroll-margin-block: 6rem;
+}
+@media (max-width: 650px) {
+  main[data-view] > .split:first-child > .row {
+    gap: 0.35rem;
+  }
+  main[data-view] > .split:first-child > .row button {
+    padding-inline: 0.45rem;
+    font-size: 0.875rem;
+  }
+  main[data-view='today'] nav {
+    margin-bottom: 0.6rem;
+  }
+  .quickEntry,
+  .quickEntry #readings,
+  .quickEntry .cols {
+    gap: 0.5rem;
+  }
+  .quickEntry #readings .cols {
+    align-items: end;
+    grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+  }
+  .quickEntry label {
+    font-size: 0.875rem;
+  }
+  .quickEntry input, .quickEntry select {
+    padding: 0.5rem;
+    margin-top: 0.12rem;
+  }
+  .quickEntry details {
+    padding: 0.65rem;
+  }
+  .quickEntry .saveBar button {
+    padding: 0.5rem;
+  }
+}

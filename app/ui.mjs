@@ -96,10 +96,10 @@ const pick = (n, t, o, sel = '') =>
     .join('')}</select></label>`
 const choice = (n, a, heading, sel = '') =>
   `<fieldset><legend>${esc(heading)}</legend><div class="choice">${a.map(([v, t, d]) => `<label><input type="radio" name="${n}" value="${v}" required ${sel === v ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')}</div></fieldset>`
-const clock = () =>
+const clock = (title = 'When observed · device local time') =>
   input(
     'at',
-    'When observed · device local time',
+    title,
     new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16),
     'datetime-local',
   )
@@ -305,11 +305,11 @@ function render() {
       }
   const views = { today, inventory, bench, pack, checks: quality, data: records, module: moduleView }
   root.innerHTML = `<div class="split"><div>${k((isShelf() ? 'Shelf' : starts[j.start]) + ' · ' + paths[j.path])}<h1>${esc(j.name)}</h1>
-    ${muted([j.vehicle, j.operator, j.fault].filter(Boolean).join(' · '))}</div>${row(j.start === 'single' || isShelf() || page === 'module' ? '' : btn('Add modules', 'add'), primary('Find serial', 'find'), isShelf() || page === 'module' ? '' : btn('Hold job', 'hold', 'danger'))}</div>
+    ${muted([j.vehicle, j.operator, j.fault].filter(Boolean).join(' · '))}</div>${row(j.start === 'single' || isShelf() || page === 'module' || j.hold ? '' : btn('Add modules', 'add'), btn('Find serial', 'find'), isShelf() || page === 'module' || j.hold ? '' : btn('Hold job', 'hold', 'danger'))}</div>
     <nav>${Object.entries(sections)
       .map(([v, t]) => btn(t, v, (page === 'module' ? 'inventory' : page) === v ? 'on' : ''))
       .join('')}</nav>
-    ${j.hold ? '<section>' + task('Pack on hold · ' + j.hold.reason, 'Record the result of the recheck.', btn('Record review', 'resolve'), 'bad') + '</section>' : ''}
+    ${j.hold ? '<section>' + task((isBench(j) ? 'Job' : 'Pack') + ' on hold · ' + j.hold.reason, 'Follow the incident procedure. Keep all observations.', row(btn('Record findings', 'note'), btn('Review hold', 'resolve')), 'bad') + '</section>' : ''}
     ${views[page]()}`
 }
 function jobRow(x) {
@@ -566,6 +566,17 @@ function mark(m) {
   )
 }
 const openM = (x) => btn(x.label, 'module', '', x.id)
+function quickAction(x) {
+  if (x.run || x.wait || x.hold || j.hold || j.start === 'built' || !isLoose(s, x)) return null
+  if (!x.screen && x.grade === 'pending') return ['Record screen', 'screen']
+  if (x.grade === 'pending' && !gaps(x, j).length) return ['Record decision', 'decision']
+  return null
+}
+function stockAction(x) {
+  const action = quickAction(x)
+  if (action) return primary(action[1] === 'screen' ? 'Screen' : 'Decide', action[1], x.id)
+  return ''
+}
 function today() {
   if (isBench(j)) return benchNext()
   const ms = members(s, j),
@@ -584,6 +595,7 @@ function today() {
   const holds = ms.filter((x) => x.hold)
   const first =
     pending.find((x) => isLoose(s, x) && !x.screen) || pending.find((x) => isLoose(s, x)) || pending[0]
+  const action = first && quickAction(first)
   const next =
     j.start === 'fault' && !j.diagnostic
       ? [
@@ -593,12 +605,7 @@ function today() {
           'diagnostic',
         ]
       : j.hold
-        ? [
-            'Review the pack hold',
-            'Follow the applicable incident procedure. Keep all observations.',
-            'Record findings',
-            'note',
-          ]
+        ? null
         : j.start === 'stock' && !ms.length
           ? [
               'Identify the loose stock',
@@ -699,8 +706,7 @@ function today() {
                                 ? [
                                     'Next · ' + first.label,
                                     first.location + ' · ' + advice(first, j, s),
-                                    'Open module',
-                                    'module',
+                                    ...(action || ['Open module', 'module']),
                                     first.id,
                                   ]
                                 : [
@@ -715,10 +721,10 @@ function today() {
       [ms.length, 'In this job'],
       [
         built ? (j.actual ? j.size + ' / ' + j.size : '—') : largest + ' / ' + j.size,
-        built ? 'Mapped' : 'Largest matching group',
+        built ? 'Mapped' : 'Matching',
       ],
       [inUse(s).length + ' / 8', 'F6 in use'],
-      [holds.length, 'Holds'],
+      [holds.length + Number(!!j.hold), 'Holds'],
     ]
       .map(([n, t]) => `<div class="stat"><b>${n}</b><small>${t}</small></div>`)
       .join('')}</div>`,
@@ -736,7 +742,9 @@ function today() {
       ? notice('Layout needs review · ' + (j.actual?.stale || j.plan.stale), 'bad')
       : '',
     `<div class="grid">${stack(
-      `<div class="hero">${k('Next action')}<h2 class="big">${esc(next[0])}</h2><p>${esc(next[1])}</p>${row(btn(next[2], next[3], '', next[4]), !built && !j.hold && (j.start !== 'fault' || j.review) && largest < j.size ? stockLink() : '')}</div>`,
+      next
+        ? `<div class="hero">${k('Next action')}<h2 class="big">${esc(next[0])}</h2><p>${esc(next[1])}</p>${row(btn(next[2], next[3], '', next[4]), !built && !j.hold && (j.start !== 'fault' || j.review) && largest < j.size ? stockLink() : '')}</div>`
+        : '',
       j.hold ? vehicleEvidence() : '',
       originalBlocks(),
       ...holds.map((x) =>
@@ -857,7 +865,7 @@ function inventory() {
       <div class="split"><h2>${esc(x.label)}</h2>${mark(x)}</div>
       ${muted((x.serial || x.id) + ' · ' + x.location)}
       <b>${esc(advice(x, j, s))}</b>${muted(peer(x))}
-      ${row(btn('Open', 'module', '', x.id), btn('Move', 'place', '', x.id), !x.hold && !x.run && !x.wait && isLoose(s, x) && j.start !== 'built' && !j.hold ? primary('Screen', 'screen', x.id) : '')}
+      ${row(btn('Open', 'module', '', x.id), btn('Move', 'place', '', x.id), stockAction(x))}
     </article>`,
           )
           .join('')}</div>`
@@ -1452,14 +1460,29 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
     }[action]
     if (hint) $('#entry').insertAdjacentHTML('afterbegin', notice(hint, 'warn'))
   }
+  if (action === 'screen' || action === 'decision') {
+    const entry = $('#entry')
+    entry.classList.add('quickEntry')
+    const bar = document.createElement('div')
+    bar.className = 'saveBar'
+    bar.append(entry.querySelector('button.primary'))
+    const next = entry.querySelector('[data-next],[data-decide]')
+    if (next) bar.append(next)
+    entry.append(bar)
+    if (action === 'screen') {
+      for (const name of ['v', 'ir', 'temp']) entry.elements[name].enterKeyHint = 'next'
+    }
+  }
   if (action) restoreDraft(editing)
   if (action === 'plan') updateSelection()
   if (action === 'recheck') previewReview()
   if (action === 'actual') showScanSlot($('#entry'))
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
-  if (action === 'screen' && !modal.querySelector('[data-go=restoreDraft]'))
-    modal.querySelector('[name=condition]').focus({ preventScroll: true })
+  if (['screen', 'decision'].includes(action) && !modal.querySelector('[data-go=restoreDraft]'))
+    modal
+      .querySelector(action === 'screen' ? '[name=condition]' : '[name=grade]')
+      .focus({ preventScroll: true })
 }
 function nextLabel() {
   const taken = new Set(s.modules.map((x) => x.label.toLowerCase()))
@@ -1721,28 +1744,26 @@ function form(a, id) {
               }),
             )
           : '',
-        notice(
-          j.start === 'built' || !isLoose(s, x)
-            ? 'Existing record only. No connection to an assembled pack.'
-            : [x.id, x.serial, x.location].filter(Boolean).join(' · '),
-        ),
+        j.start === 'built' || !isLoose(s, x)
+          ? notice('Existing record only. No connection to an assembled pack.')
+          : muted([x.id, x.serial, x.location].filter(Boolean).join(' · ')),
         a === 'externalScreen'
           ? input('at', 'Actual observation time · device local time', '', 'datetime-local')
-          : clock(),
-        pick('condition', 'Inspect the label, case and terminals', {
+          : clock('Observed · device time'),
+        pick('condition', 'Label, case and terminals', {
           clear: 'Compatible · no concern',
           concern: 'Damage, heat, leak or doubt · hold',
         }),
         '<div id="readings" class="stack">' +
-          cols(num('v', 'Rested DC voltage · V', false), num('ir', 'AC resistance · mΩ', false)) +
-          cols(num('temp', 'Temperature · °C', false), opt('location', 'Current location', x.location)) +
+          cols(num('v', 'Rested DC · V', false), num('ir', 'AC resistance · mΩ', false)) +
+          cols(num('temp', 'Temp · °C', false), opt('location', 'Location', x.location)) +
           opt(
             'group',
-            'Group · same rest, temperature, meter range and contacts',
+            'Group · matched conditions',
             x.screen?.group || prefs.getItem('group-' + j.id) || '',
           ) +
           '</div>',
-        opt('notes', 'Notes · required for concern'),
+        opt('notes', 'Notes'),
         details(
           'How to screen',
           stack(
@@ -1750,7 +1771,7 @@ function form(a, id) {
               'Check identity and compatibility. Look for leaks, heat, swelling or damage. Record any concern first.',
             ),
             muted(
-              'For an isolated module, record stable four-wire RC3563 readings after the method’s rest period. Give matched conditions the same group name.',
+              'For an isolated module, record stable four-wire RC3563 readings after the method’s rest period. Use the same group for matching rest, temperature band, meter range and contact method.',
             ),
             '<a href="/references#screening" target="_blank" rel="noopener">Screening references</a>',
           ),
@@ -1764,17 +1785,22 @@ function form(a, id) {
     case 'decision':
       return show(
         'Record decision',
+        muted([x.id, x.serial, x.location].filter(Boolean).join(' · ')),
+        '<strong>' +
+          esc(
+            [
+              x.screen ? x.screen.v + ' V / ' + x.screen.ir + ' mΩ' : 'No current screen',
+              x.capacity && x.capacity.mah + ' mAh discharge',
+              x.retention && x.retention.drop + ' mV retention drop',
+              x.load && x.load.sag + ' mV sag at ' + x.load.amps + ' A',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+          ) +
+          '</strong>',
         comparison(x),
-        notice(
-          'Current evidence · ' +
-            (x.screen ? x.screen.v + ' V / ' + x.screen.ir + ' mΩ' : 'No current screen') +
-            ' · ' +
-            (x.capacity ? x.capacity.mah + ' mAh discharge' : 'Capacity unknown') +
-            (x.retention ? ' · ' + x.retention.drop + ' mV retention drop' : '') +
-            (x.load ? ' · ' + x.load.sag + ' mV sag at ' + x.load.amps + ' A' : ''),
-        ),
         gaps(x, j).length ? notice('Before planning · ' + gaps(x, j).join(', '), 'warn') : '',
-        unknowns(x).length ? notice('Unknown · ' + unknowns(x).join(', ')) : '',
+        unknowns(x).length && j.path === 'fast' ? muted('Unknown · ' + unknowns(x).join(', ')) : '',
         pick('grade', 'Decision', {
           ...(!gaps(x, j).length && !j.hold ? { candidate: 'Candidate for planning' } : {}),
           retest: 'Retest',
@@ -2663,7 +2689,14 @@ document.addEventListener('input', (e) => {
   if (field.name === 'condition') {
     const concern = field.value === 'concern'
     $('#readings').hidden = concern
-    field.form.elements.notes.required = concern
+    const notes = field.form.elements.notes
+    notes.required = concern
+    notes.parentElement.firstChild.textContent = concern ? 'Describe the concern · required' : 'Notes'
+    if (editing.action === 'screen') {
+      for (const key of ['v', 'ir', 'temp', 'group', 'location'])
+        field.form.elements[key].required = field.value === 'clear'
+      field.form.querySelector('.saveBar .primary').textContent = concern ? 'Save hold' : 'Save record'
+    }
     field.form.querySelector('[data-next]')?.toggleAttribute('hidden', concern)
   }
   if (
@@ -2689,7 +2722,17 @@ document.addEventListener('input', (event) => {
 })
 
 document.addEventListener('keydown', (event) => {
-  if (event.target.name === 'slotSerial' && event.key === 'Enter') {
+  if (event.key !== 'Enter' || event.isComposing) return
+  const field = event.target
+  if (editing?.action === 'screen' && field.form?.id === 'entry') {
+    const next = { v: 'ir', ir: 'temp', temp: 'group' }[field.name]
+    if (next) {
+      event.preventDefault()
+      if (field.reportValidity()) field.form.elements[next].focus()
+      return
+    }
+  }
+  if (field.name === 'slotSerial') {
     event.preventDefault()
     if (!saving) addSerial(event.target.form)
   }
