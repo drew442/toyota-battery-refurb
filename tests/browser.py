@@ -1,4 +1,4 @@
-"""Optional real-browser test. Requires Python Playwright and Chromium. Uses disposable data."""
+"""Optional real-browser test. Requires Python Playwright and Chromium or WebKit. Uses disposable data."""
 import base64
 import os
 import socket
@@ -8,12 +8,13 @@ import time
 import urllib.request
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
+from browser_support import launch_browser, viewport
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def run(browser, base, w):
-    page = browser.new_page(viewport={"width": w, "height": 860}, timezone_id="Australia/Sydney")
+    page = browser.new_page(**viewport(w, 860), timezone_id="Australia/Sydney")
     page.set_default_timeout(4500)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -363,7 +364,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:
                 break
             except OSError:
                 time.sleep(0.1)
-        browser = pw.chromium.launch(executable_path=os.getenv("CHROME") or None)
+        browser = launch_browser(pw)
         for width in [360, 1366]:
             run(browser, base, width)
         browser.close()

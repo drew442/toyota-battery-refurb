@@ -1,10 +1,11 @@
 """Exercise both workspaces on the same disposable origin. No operator records."""
 from playwright.sync_api import expect
+from browser_support import viewport
 from pack_browser import run
 
 
 def practice(browser, base, width):
-    page = browser.new_page(viewport={"width": width, "height": 810}, has_touch=True)
+    page = browser.new_page(**viewport(width, 810, touch=True))
     page.set_default_timeout(5000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))

@@ -14,7 +14,12 @@ def simulated_camera(page):
           window.mockStream = () => {
             const stream = c.captureStream(5)
             ctx.fillRect(0,0,1,1)
-            window.mockTrack = stream.getVideoTracks()[0]
+            const track = window.mockTrack = stream.getVideoTracks()[0]
+            // Keep frames arriving after the browser attaches the video element.
+            const timer = setInterval(() => {
+              if (track.readyState === 'ended') return clearInterval(timer)
+              ctx.fillRect(0,0,1,1)
+            }, 100)
             return stream
           }
           navigator.mediaDevices.getUserMedia = async () => { throw new Error('Access denied') }

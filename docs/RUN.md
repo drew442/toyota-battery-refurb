@@ -116,7 +116,7 @@ bash scripts/compose-smoke.sh
 
 The smoke script allocates a dedicated Compose project and new volume, checks an empty database, writes a synthetic job and an independent shelf module, reuses a synthetic serial in practice, recreates the container, checks that only practice was cleared and verifies backup and restore. It removes only its own test resources. Set `CHECK_PORT` if 18787 is occupied.
 
-The optional browser test uses temporary storage at 360 and 1366 CSS pixels. It requires Python Playwright. Set `CHROME` to an existing compatible Chromium executable if needed. The following example installs only the test dependencies in a separate environment.
+The browser exercises use temporary storage, mobile viewport handling with touch at 360 CSS pixels and a desktop viewport at 1366 pixels. They require Python Playwright and the browser’s Linux runtime libraries. Set `CHROME` to an existing compatible Chromium executable if needed. The following example installs only the test dependencies in a separate environment.
 
 ```bash
 python3 -m venv ~/.venvs/module-bench-tests
@@ -129,5 +129,16 @@ python3 tests/full_browser.py
 python3 tests/pack_browser.py
 python3 tests/practice_browser.py
 ```
+
+To run the same checks with WebKit, install its test browser and run all five scripts in that environment.
+
+```bash
+python3 -m playwright install webkit
+for suite in browser fast_browser full_browser pack_browser practice_browser; do
+  BENCH_BROWSER=webkit python3 "tests/$suite.py" || break
+done
+```
+
+Both engines use a synthetic camera stream. A physical phone check still needs the private route, a real camera, the on-screen keyboard and a first-time operator.
 
 For local development outside Docker use `node app/server.mjs` with Node 24 LTS. Its default database is `data/bench.sqlite` under the current directory. Use an unused port and a disposable `DATA_DIR` for testing. Do not open the same database from separate deployments.

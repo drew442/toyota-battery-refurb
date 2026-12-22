@@ -2,11 +2,12 @@
 import uuid
 
 from playwright.sync_api import expect
+from browser_support import viewport
 from pack_browser import run
 
 
 def fast(browser, base, width):
-    page = browser.new_page(viewport={"width": width, "height": 640 if width == 360 else 860}, has_touch=True)
+    page = browser.new_page(**viewport(width, 640 if width == 360 else 860, touch=True))
     page.set_default_timeout(4500)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -117,7 +118,7 @@ def fast(browser, base, width):
 
 
 def batches(browser, base, width):
-    page = browser.new_page(viewport={"width": width, "height": 640}, has_touch=True)
+    page = browser.new_page(**viewport(width, 640, touch=True))
     page.set_default_timeout(3500)
     page.goto(base)
 

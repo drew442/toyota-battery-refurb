@@ -3,6 +3,7 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from playwright.sync_api import expect
+from browser_support import viewport
 
 from pack_browser import run
 
@@ -13,7 +14,7 @@ def at(minutes):
 
 def reminders(browser, base, width, end):
     """Move the browser clock through a saved window without touching the server clock."""
-    ctx = browser.new_context(viewport={"width": width, "height": 740}, timezone_id="Australia/Sydney")
+    ctx = browser.new_context(**viewport(width, 740), timezone_id="Australia/Sydney")
     tab = ctx.new_page()
     start = datetime.fromisoformat(at(end + 29)).replace(tzinfo=ZoneInfo("Australia/Sydney"))
     tab.clock.install(time=start - timedelta(minutes=1))
@@ -64,7 +65,7 @@ def reminders(browser, base, width, end):
 
 
 def full(browser, base, width, missed=False):
-    context = browser.new_context(viewport={"width": width, "height": 850}, timezone_id="Australia/Sydney")
+    context = browser.new_context(**viewport(width, 850), timezone_id="Australia/Sydney")
     page = context.new_page()
     page.set_default_timeout(4500)
     errors = []

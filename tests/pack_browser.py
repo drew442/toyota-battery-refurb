@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from browser_support import launch_browser, viewport
 
 from qr_fixture import simulated_camera
 
@@ -54,7 +55,7 @@ def existing_pack(api, base, split=False):
 
 
 def repair(browser, base, width):
-    page = browser.new_page(viewport={"width": width, "height": 850})
+    page = browser.new_page(**viewport(width, 850))
     page.set_default_timeout(4500)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -226,7 +227,7 @@ def repair(browser, base, width):
 
 
 def mixed_groups(browser, base, width):
-    page = browser.new_page(viewport={"width": width, "height": 850})
+    page = browser.new_page(**viewport(width, 850))
     page.set_default_timeout(4500)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -283,7 +284,7 @@ def mixed_groups(browser, base, width):
 
 def run(exercise=repair):
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(executable_path=os.getenv("CHROME") or None)
+        browser = launch_browser(pw)
         for width in (360, 1366):
             with tempfile.TemporaryDirectory() as data:
                 process = subprocess.Popen(
