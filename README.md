@@ -1,8 +1,8 @@
 # Module Bench
 
-A manual workshop log for Toyota NiMH traction battery work. The first supported target is the **Gen 2 Prius NHW20** with 28 modules in 14 monitored blocks. Start with an empty database. One operator can move between desktop and phone and resume a saved job.
+**Select Shelf to test one or more spare modules.** You can start without a pack or a job. Open **Packs** to record physical slots. Start a job when you need to track a repair, a build or work on one module.
 
-**High voltage can kill.** Only suitably qualified people should carry out physical work under the applicable Toyota service information and equipment procedures. The app cannot isolate a battery, control equipment, observe a fault, confirm that a process stopped, or authorise installation. Stop work and follow the applicable emergency procedure for damage, leakage, swelling, abnormal heat, venting or an uncertain state.
+Module Bench is a local log for a qualified Toyota NiMH operator. It starts empty and saves results in SQLite. It does not operate equipment or certify a pack. Use the applicable vehicle and instrument procedures for physical work.
 
 ## Run in WSL
 
@@ -21,21 +21,21 @@ Open [Module Bench](http://localhost:8787). If already cloned, run the last two 
 
 ## Pick your starting point
 
-| What you have | First action | What can wait |
+| What you have | First action | Evidence to keep |
 | --- | --- | --- |
-| Faulty pack and replacement modules | Preserve the fault, detail codes, block data and context. Confirm the right diagnostic path. | Selecting replacements until the cause and numbering are understood |
-| Loose modules of unknown quality | Register each source lot, mark a friendly label, record location and check condition. | Charging until the bench method and hardware have been reviewed |
-| Already assembled pack | Reconcile the existing build sheet and record independent checks. | Individual cycling unless a qualified diagnosis calls for further work |
+| Spare modules | **Shelf → Single module or QR** or **Paste labels** | Serial, name, location, screen and decision |
+| One module anywhere | **Find serial → View → Start single job** | The same module history follows each move |
+| An existing or new pack | **Packs → Open slots** or **Add pack** | Place each module in one slot. Record any move to another pack or the shelf |
+| A pack with a fault | **New job → Repair a pack** | Select the pack and record fault details, conditions and block readings |
+| An assembled pack | **New job → Check an assembled pack** | Reconcile actual slots and record pack checks and follow-up |
 
-**Fast screen** records an inspection, identity and compatibility, rested voltage and RC3563 comparison. Review each candidate and explicitly record gaps. A pulse tester is optional. Capacity, retention and behaviour under load remain unknown when omitted. A successful screen is a planning result.
+**Fast screen** compares rested voltage and AC resistance. It leaves skipped capacity, retention and load tests unknown. **Full characterisation** requires all three tests for a loose candidate. The unfinished load tester is optional. The fast path gives a planning decision.
 
-**Full characterisation** requires controlled discharge evidence, a charged-rest retention observation and measured load response for loose candidates. Allow multiple sessions. The assembled-pack route records prior characterisation and inspection separately. It never assumes individual bench tests were performed.
-
-Start with [the operator walkthrough](docs/WORKFLOW.md). Read [equipment, sources and limits](docs/EVIDENCE.md) before defining a procedure.
+Read the [operator walkthrough](docs/WORKFLOW.md), [workshop references](docs/reference/README.md) and [device limits](docs/EVIDENCE.md). To cache the seven public PDFs for local Codex sessions, run `bash scripts/references.sh`.
 
 ## Continue with Codex CLI
 
-From the cloned repository in WSL, inspect the project before marking it trusted. Launch an interactive session with the first milestone.
+From the cloned repository in WSL, inspect the project before marking it trusted. Launch an interactive session with the current milestone.
 
 ```bash
 codex "$(cat docs/START.md)"
@@ -45,11 +45,12 @@ Use **GPT-6.3 Astra at medium reasoning** as coordinator. If unavailable, use GP
 
 [AGENTS.md](AGENTS.md) describes project rules. [Current work](docs/NEXT.md) distinguishes working features, outstanding checks and the next implementation tasks. The project has local skills for procedure review and workshop acceptance. The operator app runs without Codex.
 
-## What is in this seed
+## Storage and scope
 
-- Single Node 24 service with built-in SQLite, browser UI and no runtime package downloads or external APIs.
-- Durable jobs, global module IDs and serial lookups, per-job friendly names, atomic submissions, cross-job channel occupancy, recorded holds and corrections, due readings, candidate comparisons, separate plan and as-built records, printable report, CSV and JSON extracts, SQLite backup and clean restore.
-- Manual settings and result capture for two HOTA F6 units, RC3563 readings and insulation records. No verified live charging or insulation preset is bundled. The custom load tester is independent.
-- Synthetic regression tests and a Docker rehearsal. No inherited pack history, serials, sample jobs or default selection decisions.
+- The global register supports 20, 21, 28, 30, 32, 34, 38 and 40 slots. Each consecutive pair forms one displayed block. A 21-slot pack has ten pairs and an unpaired slot. Confirm the actual vehicle map. These are inventory sizes, not service profiles.
+- A module or pack can have many jobs. Deleting a job moves it to **Deleted jobs**. Restore it from the workshop page. Physical locations and results stay in the database.
+- Use **Records → SQLite backup** before updating. The app reads the existing v1 database and saves inventory links on the next write. Restore a pre-upgrade backup to roll back.
+- The app uses Node 24, SQLite and local browser assets. The QR camera and photo reader use [jsQR 1.4.0](https://github.com/cozmo/jsQR) under [Apache 2.0](app/vendor/jsQR.LICENSE.txt). The phone needs HTTPS and camera permission. See [phone setup](docs/RUN.md).
+- No old bench readings or default charge or insulation settings are included. A saved workshop method can refer to your own tests, a community source, a manual or a combination.
 
 For native development with Node 24 LTS, run `bash scripts/check.sh` then `node app/server.mjs`. Native and Docker data directories are separate. Never delete the Docker results volume to update the application.

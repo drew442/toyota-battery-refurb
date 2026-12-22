@@ -672,3 +672,103 @@ section {
 [hidden] {
   display: none !important;
 }
+
+.slotpair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+.slot,
+.finding {
+  display: grid;
+  align-content: start;
+  gap: 0.6rem;
+}
+.slot {
+  justify-items: start;
+  min-width: 0;
+}
+.slot .stack {
+  max-width: 100%;
+}
+.slot > *,
+.slot button,
+.finding span,
+h1,
+h2,
+.task strong {
+  overflow-wrap: anywhere;
+}
+.finding {
+  background: var(--ice);
+  padding: 0.95rem;
+  border-radius: 0.8rem;
+  margin: 0.4rem 0;
+}
+.finding div {
+  display: grid;
+  gap: 0.1rem;
+}
+.finding b {
+  color: var(--green);
+  font-size: 0.81rem;
+}
+.photo {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+.photo input {
+  max-width: 100%;
+}
+.camera {
+  width: 100%;
+  flex-basis: 100%;
+}
+.camera video {
+  width: 100%;
+  object-fit: contain;
+  max-height: 45vh;
+  background: var(--dark);
+  border-radius: 10px;
+}
+[hidden] {
+  display: none !important;
+}
+
+#toast {
+  pointer-events: none;
+  font-size: 0.88rem;
+  padding: 0.55rem 1rem;
+}
+main[data-view='module'] > .split:first-child > div:first-child {
+  display: none;
+}
+main[data-view='module'] > .split:first-child {
+  float: right;
+  margin-top: 0.55rem;
+}
+main[data-view='module'] > nav {
+  margin-bottom: 0.65rem;
+}
+main[data-view='module'] .grid .card:first-child {
+  gap: 0.48rem;
+}
+@media (max-width: 650px) {
+  main[data-view='module'] {
+    padding-top: 0.5rem;
+  }
+  main[data-view='module'] > .split:first-child {
+    float: none;
+    margin: 0;
+  }
+  main[data-view='module'] > nav {
+    padding: 0.15rem 0;
+  }
+  nav:has(button:nth-child(4):last-child) {
+    grid-template-columns: repeat(4, 1fr);
+  }
+  main[data-view='module'] .card h1,
+  main[data-view='module'] .card .kicker {
+    margin: 0;
+  }
+}

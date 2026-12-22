@@ -42,7 +42,21 @@ tailscale serve status
 4. Open the resulting private HTTPS URL on the phone and enter the local access key. A key is now required for the host UI too. Keep it out of URLs, screenshots, source control and support transcripts. It is kept for the browser tab session. Check that both devices see the same job and revision after **Refresh**. If the proxy uses a different hostname, update the single allowed host to the exact one shown. Retain the origin check.
 5. If removing only this dedicated Serve route, consult `tailscale serve --help` for the route-specific off command. Avoid resetting other services.
 
-The phone can use manual text, paste, a keyboard scanner or a QR photo on browsers offering native QR detection in a secure context. Check the decoded value. The image is processed locally. Use a module label, not the barcode from a pack. A shared key is suitable for one trusted operator. This service has no per-user permissions. Avoid untrusted networks and concurrent editing. A stale submission is rejected. Keep a copy of any unsaved entry before refreshing.
+On the phone open the private HTTPS URL. Choose **Find serial → Scan QR** for lookup or **Shelf → Single module or QR → Scan QR** to register stock. Grant camera permission and centre one code. Check the text before you save. Use **Stop camera**, close the dialog or switch away to stop capture. If access fails, choose a QR photo, paste the serial or use a keyboard scanner. The decoder runs in the browser. Only the serial enters the record. See [camera requirements](https://developer.mozilla.org/en-US/docs/Web/API/MediaDevices/getUserMedia).
+
+Use one trusted operator. There are no per-user roles. A stale tab cannot overwrite a newer save. Reopen the form and restore the draft in that tab. Check the current record before submitting again.
+
+## Upgrade
+
+Take a verified SQLite backup first. Finish active work and keep the existing volume and environment settings. From a clean checkout in WSL, run the following commands.
+
+```bash
+git pull --ff-only
+docker compose up -d --build --wait
+docker compose ps
+```
+
+The v1 database schema stays in place. On read, old job memberships become links. Each previous repair, assembled pack or mapped job receives a distinct 28-slot pack named for its job. Only an actual layout fills slots. Loose stock stays loose. The next normal save writes this expanded snapshot atomically. Check the pack list before adding a second job. Back up again after the upgrade. Do not let an older app write to the expanded snapshot. Use the pre-upgrade backup for rollback.
 
 ## Backup and recovery
 
@@ -88,11 +102,11 @@ From a clean checkout with Node 24 LTS, `bash scripts/check.sh` runs syntax, dom
 
 ```bash
 docker compose run --build --rm --no-deps -e DATA_DIR=/tmp/unit \
-  -v "$PWD/tests:/srv/tests:ro" bench node --test tests/workshop.test.mjs
+  -v "$PWD/tests:/srv/tests:ro" bench node --test tests/inventory.test.mjs tests/workshop.test.mjs
 bash scripts/compose-smoke.sh
 ```
 
-The smoke script allocates a dedicated Compose project and new volume, checks an empty database, writes a synthetic job, recreates the container and verifies backup and restore. It removes only its own test resources. Set `CHECK_PORT` if 18787 is occupied.
+The smoke script allocates a dedicated Compose project and new volume, checks an empty database, writes a synthetic job and an independent shelf module, recreates the container and verifies backup and restore. It removes only its own test resources. Set `CHECK_PORT` if 18787 is occupied.
 
 The optional browser test uses temporary storage at 360 and 1366 CSS pixels. It requires Python Playwright. Set `CHROME` to an existing compatible Chromium executable if needed. The following example installs only the test dependencies in a separate environment.
 

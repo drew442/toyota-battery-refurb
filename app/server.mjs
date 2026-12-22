@@ -9,10 +9,19 @@ import { snapshot } from '../scripts/store.mjs'
 const assets = new Map([
   ['/', 'index.html'],
   ['/ui.mjs', 'ui.mjs'],
+  ['/qr.mjs', 'qr.mjs'],
+  ['/vendor/jsQR.js', 'vendor/jsQR.js'],
+  ['/vendor/jsQR.LICENSE.txt', 'vendor/jsQR.LICENSE.txt'],
   ['/theme.css', 'theme.css'],
   ['/domain.mjs', 'domain.mjs'],
 ])
-const types = { html: 'text/html', mjs: 'text/javascript', css: 'text/css' }
+const types = {
+  js: 'text/javascript',
+  txt: 'text/plain',
+  html: 'text/html',
+  mjs: 'text/javascript',
+  css: 'text/css',
+}
 const local = ['localhost', '127.0.0.1', '[::1]']
 const allowed = (process.env.BENCH_HOST || '').toLowerCase()
 const key = process.env.BENCH_KEY || ''
@@ -84,7 +93,7 @@ export function service(path = location()) {
         const chunks = []
         let size = 0
         for await (const c of req) {
-          if ((size += c.length) > 100000) return send(413, { error: 'Submission too large.' })
+          if ((size += c.length) > 2000000) return send(413, { error: 'Submission too large.' })
           chunks.push(c)
         }
         try {

@@ -5,6 +5,8 @@ node -e "if(+process.versions.node.split('.')[0] !== 24) throw Error('Use Node 2
 for file in app/*.mjs scripts/*.mjs tests/*.mjs; do node --check "$file"; done
 node --test tests/*.test.mjs
 bash -n scripts/compose-smoke.sh
+bash -n scripts/references.sh
+node --check app/vendor/jsQR.js
 if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
     docker compose config --quiet
 else

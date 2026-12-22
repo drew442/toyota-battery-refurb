@@ -1,17 +1,163 @@
 // Pure workshop rules, shared by the UI and the server. The server repeats every check.
 export const channels = ['A1', 'A2', 'A3', 'A4', 'B1', 'B2', 'B3', 'B4']
 export const paths = { fast: 'Fast screen', full: 'Full characterisation' }
-export const starts = { fault: 'Faulty pack', stock: 'Loose modules', built: 'Assembled pack' }
+export const starts = {
+  fault: 'Faulty pack',
+  stock: 'Loose modules',
+  single: 'Single module',
+  built: 'Assembled pack',
+}
 export const checks = {
   identity: 'Actual labels, direction, polarity and compatibility reconciled',
   preparation: 'Final preparation, comparable rested readings and state-of-charge review documented',
   hardware: 'Restraint, fixings, busbars, specified torques and terminal covers reviewed',
   sense: 'Sense harness, connectors, battery ECU and corrosion checked',
   cooling: 'Sensors, vents, fan, filter and ducting checked',
-  isolation: 'Applicable insulation and interlock checks documented by qualified reviewer',
+  isolation: 'Record the insulation and interlock results',
   enclosure: 'Enclosure, safeguards and remaining service checks documented',
 }
-export const blank = () => ({ version: 0, jobs: [], modules: [] })
+// The shelf is a work area for loose stock. It never occupies a job or a vehicle.
+export const packSizes = [20, 21, 28, 30, 32, 34, 38, 40]
+export const blockCount = (j) => Math.floor(j.size / 2)
+export const packById = (s, id) => s.packs.find((p) => p.id === id)
+export const fittedIn = (s, id) => s.packs.find((p) => p.slots.includes(id))
+export const isFitted = (s, m) => !!fittedIn(s, m.id)
+export const isBench = (j) => j.id === 'shelf' || j.start === 'single'
+export const context = (s, id) => (id === 'shelf' ? s.shelf : s.jobs.find((j) => j.id === id))
+export const members = (s, j) =>
+  j.id === 'shelf' ? s.modules.filter((m) => !isFitted(s, m)) : j.moduleIds.map((id) => byId(s, id))
+function invalidatePack(s, j, reason) {
+  if (!j.packId) return
+  for (const other of [...s.jobs, ...s.deletedJobs]) {
+    if (other !== j && other.packId === j.packId) dirty(other, reason)
+  }
+}
+export const linked = (s, id) => s.jobs.filter((j) => j.moduleIds.includes(id))
+export const physical = (s, j) => packById(s, j.packId)?.slots ?? []
+export const blank = () => ({
+  version: 0,
+  jobs: [],
+  modules: [],
+  packs: [],
+  deletedJobs: [],
+  shelf: { id: 'shelf', name: 'Loose modules', start: 'stock', path: 'fast', profile: null, events: [] },
+})
+
+// Existing SQLite v1 snapshots are projected in memory. The next normal write saves the projection.
+export function inventoryState(s) {
+  if (s.shelf) return s
+  Object.assign(s, { shelf: blank().shelf, packs: [], deletedJobs: [] })
+  for (const j of s.jobs) {
+    j.size = 28
+    j.moduleIds = s.modules.filter((m) => m.job === j.id).map((m) => m.id)
+    if (j.start !== 'stock' || j.plan || j.actual) {
+      const pack = newPack(s, j.name, j.size, j.created)
+      j.packId = pack.id
+      if (j.actual) {
+        pack.slots = [...j.actual.ids]
+        for (const id of pack.slots)
+          must(byId(s, id) && fittedIn(s, id) === pack, 'Conflicting legacy layouts.')
+      }
+    }
+  }
+  return s
+}
+function newPack(s, name, size, now) {
+  name = text(name, 'Pack name')
+  must(!s.packs.some((x) => norm(x.name) === norm(name)), 'This pack already exists. Select it in Packs.')
+  const n = one(integer(size, 'pack size', 20, 40), packSizes)
+  const pack = {
+    id: 'p' + (s.packs.length + 1),
+    name,
+    size: n,
+    slots: Array(n).fill(null),
+    created: now,
+    events: [],
+  }
+  s.packs.push(pack)
+  return pack
+}
+function markAffected(s, ids, reason, except) {
+  for (const other of [...s.jobs, ...s.deletedJobs]) {
+    if (other !== except && ids.some((id) => other.plan?.ids.includes(id) || other.actual?.ids.includes(id)))
+      dirty(other, reason)
+  }
+}
+function writeSlots(s, pack, slots, now, job = null) {
+  const changed = slots.flatMap((id, i) =>
+    id === pack.slots[i] ? [] : [{ slot: i + 1, from: pack.slots[i], to: id }],
+  )
+  if (!changed.length) return
+  const reason = pack.name + ' · changed slot ' + changed.map((e) => e.slot).join(', ')
+  for (const other of [...s.jobs, ...s.deletedJobs]) {
+    if (other.packId === pack.id && other !== job) dirty(other, reason)
+  }
+  markAffected(s, changed.flatMap((e) => [e.from, e.to]).filter(Boolean), reason, job)
+  pack.events.push({ time: now, job: job?.id, changed })
+  pack.slots = slots
+}
+function place(s, p, now) {
+  const m = byId(s, p.id)
+  must(m, 'Select a module.')
+  must(!m.run && !m.wait, 'Finish the active test or pending reading before moving this module.')
+  const old = fittedIn(s, m.id)
+  const target = p.packId === 'shelf' ? null : packById(s, p.packId)
+  must(p.packId === 'shelf' || target, 'Select a pack or the shelf.')
+  const slot = target ? integer(p.slot, 'slot', 1, target.size) : null
+  if (target) {
+    must(!target.slots[slot - 1], 'Slot occupied. Move its module first.')
+    must(
+      !m.hold && !s.jobs.some((j) => j.packId === target.id && j.hold),
+      'Resolve the recorded issue before fitting this module.',
+    )
+  }
+  const from = m.location
+  const location = target ? target.name + ' · slot ' + slot : text(p.location, 'Shelf location')
+  if (old)
+    writeSlots(
+      s,
+      old,
+      old.slots.map((id) => (id === m.id ? null : id)),
+      now,
+    )
+  if (target) writeSlots(s, target, target.slots.with(slot - 1, m.id), now)
+  m.location = location
+  record(m, 'move', now, { from, location, packId: p.packId, slot }, s.shelf)
+  return m.id
+}
+function changeJobList(s, p, now) {
+  const deleting = p.action === 'deleteJob'
+  const from = deleting ? s.jobs : s.deletedJobs
+  const j = from.find((x) => x.id === p.job)
+  must(j, 'Job not found.')
+  if (deleting) {
+    must(!j.hold, 'Resolve the recorded job issue first.')
+    must(
+      !s.modules.some(
+        (m) =>
+          m.run?.job === j.id ||
+          m.wait?.job === j.id ||
+          (((m.run && !m.run.job) || (m.wait && !m.wait.job)) && m.job === j.id),
+      ),
+      'Finish active tests or readings in this job.',
+    )
+    j.deleted = now
+  } else {
+    if (s.jobs.some((x) => norm(x.name) === norm(j.name))) {
+      const base = j.name.slice(0, 200)
+      let suffix = 1
+      do {
+        j.name = base + ' · restored ' + suffix++
+      } while (s.jobs.some((x) => norm(x.name) === norm(j.name)))
+    }
+    delete j.deleted
+  }
+  from.splice(from.indexOf(j), 1)
+  j.events.push({ action: p.action, time: now })
+  ;(deleting ? s.deletedJobs : s.jobs).push(j)
+  return j.id
+}
+
 export function requireThat(test, message) {
   if (!test) throw new Error(message)
 }
@@ -57,11 +203,13 @@ function norm(v) {
   return v.trim().toLowerCase()
 }
 export const byId = (s, id) => s.modules.find((m) => m.id === id)
-export const members = (s, j) => s.modules.filter((m) => m.job === j.id)
 export const inUse = (s) => s.modules.filter((m) => m.run)
-export const selected = (s, j) => members(s, j).filter((m) => m.grade === 'candidate' && !m.hold && !m.run)
+export const selected = (s, j) =>
+  members(s, j).filter(
+    (m) =>
+      m.grade === 'candidate' && !gaps(m, j).length && (!isFitted(s, m) || fittedIn(s, m.id).id === j.packId),
+  )
 export const forMap = (s, j) => j.actual?.ids.map((id) => byId(s, id)) ?? []
-export const isFitted = (s, m) => s.jobs.some((j) => j.actual?.ids.includes(m.id))
 export const dueAt = (iso, h) => new Date(Date.parse(iso) + Math.round(3600000 * h)).toISOString()
 export function pair(a, b) {
   const same = a.screen && b.screen && a.screen.group === b.screen.group
@@ -101,8 +249,9 @@ export function advice(m, j) {
   if (m.hold) return 'Hold · ' + m.hold.reason
   if (m.run) return m.run.finished ? 'Confirm channel vacancy' : 'Check F6 ' + m.run.channel + ' display'
   if (m.wait) return 'Record ' + m.wait.kind + ' reading'
-  if (['spare', 'reject', 'candidate'].includes(m.grade))
-    return { spare: 'Spare', reject: 'Rejected', candidate: 'Reviewed for planning' }[m.grade]
+  if (m.grade === 'reject') return 'Keep out of the candidate list'
+  if (m.grade === 'spare') return 'Keep on the shelf'
+  if (m.grade === 'candidate' && !gaps(m, j).length) return 'Available for planning'
   if (!m.screen) return 'Confirm label and record screen'
   if (m.grade === 'retest') return 'Review retest evidence'
   if (j.path === 'full') {
@@ -113,7 +262,7 @@ export function advice(m, j) {
     if (!m.retention) return 'Record stabilised retention baseline'
     if (!m.load) return 'Record a controlled load result'
   }
-  return 'Review for planning'
+  return 'Record a decision'
 }
 function dirty(j, reason) {
   if (j.plan) j.plan.stale = reason
@@ -159,12 +308,20 @@ function buildModule(s, j, v, now) {
     )
   reset(m)
   s.modules.push(m)
+  j.moduleIds?.push(m.id)
   return m
 }
 function checkIdentity(s, j, label, serial, skip) {
   must(!/[,\r\n]/.test(label), 'Friendly names cannot contain commas or line breaks.')
   must(
-    !members(s, j).some((x) => x.id !== skip && norm(x.label) === norm(label)),
+    !s.modules.some(
+      (x) =>
+        x.id !== skip &&
+        norm(x.label) === norm(label) &&
+        (x.job === j.id ||
+          j.moduleIds?.includes(x.id) ||
+          (skip && linked(s, skip).some((job) => job.moduleIds.includes(x.id)))),
+    ),
     'That friendly name is in use in this job.',
   )
   must(
@@ -177,19 +334,21 @@ function record(m, action, now, d, j) {
 }
 function scope(s, j, ids) {
   must(
-    Array.isArray(ids) && ids.length === 28 && new Set(ids).size === 28,
-    'The NHW20 needs 28 distinct module IDs.',
+    Array.isArray(ids) && ids.length === j.size && new Set(ids).size === j.size,
+    'Select ' + j.size + ' distinct modules.',
   )
   const items = ids.map((id) => byId(s, id))
   must(
-    items.every((m) => m && m.job === j.id),
-    'Unknown module or wrong job.',
+    items.every(
+      (m) => m && j.moduleIds.includes(m.id) && (!isFitted(s, m) || fittedIn(s, m.id).id === j.packId),
+    ),
+    'Check the job list. Move modules from other packs to the shelf first.',
   )
   return items
 }
 function eligible(s, j, items) {
   must(j.start !== 'fault' || j.diagnostic, 'Record the original fault evidence first.')
-  must(!j.hold && j.review, 'Document the service and fault review first.')
+  must(!j.hold && j.review, 'Record the pack fault and slot direction first.')
   for (const m of items) must(m.grade === 'candidate' && !gaps(m, j).length, m.label + ' needs review.')
   must(
     new Set(items.map((m) => m.screen.group)).size === 1,
@@ -212,23 +371,33 @@ function problem(target, reason, now) {
 }
 function reviewHold(target, p) {
   must(target.hold, 'No open hold.')
-  text(p.reviewer, 'Qualified reviewer')
   text(p.resolution, 'Findings and supporting recheck', 1000)
-  text(p.ref, 'Procedure and revision')
-  must(p.confirm === true, 'Confirm a qualified review has taken place.')
   target.hold = null
 }
 export function apply(s, p, now) {
   // The caller supplies a disposable copy inside the SQLite transaction.
   const act = text(p.action, 'Action', 32)
+  if (act === 'pack') return newPack(s, p.name, p.size, now).id
+  if (act === 'place') return place(s, p, now)
+  if (act === 'deleteJob' || act === 'restoreJob') return changeJobList(s, p, now)
   if (act === 'job') {
+    const single = p.start === 'single'
+    const module = single && byId(s, p.moduleId)
+    must(!single || (module && !p.packId), 'Select one module for this job.')
+    let pack = packById(s, p.packId)
+    must(!p.packId || pack, 'Select an existing pack.')
+    if (!pack && ['built', 'fault'].includes(p.start))
+      pack = newPack(s, p.packName || p.name, p.size || 28, now)
     const j = {
-      id: 'j' + (s.jobs.length + 1),
+      id: 'j' + (s.jobs.length + s.deletedJobs.length + 1),
+      moduleIds: single ? [module.id] : pack?.slots.filter(Boolean) || [],
+      packId: pack?.id || null,
+      size: single ? null : pack?.size || one(integer(p.size || 28, 'pack size', 20, 40), packSizes),
       name: text(p.name, 'Job'),
       start: one(p.start, Object.keys(starts)),
       path: one(p.path, Object.keys(paths)),
-      vehicle: text(p.vehicle, 'NHW20 year / pack ID'),
-      operator: text(p.operator, 'Operator'),
+      vehicle: optional(p.vehicle) || pack?.name || '',
+      operator: optional(p.operator),
       fault: optional(p.fault),
       created: now,
       versions: [],
@@ -245,13 +414,36 @@ export function apply(s, p, now) {
     if (j.start === 'fault') must(j.fault, 'Enter the fault or symptoms. Record “code unknown” if necessary.')
     if (/P0AA6|P3009/i.test(j.fault) || p.concern === true)
       problem(j, 'Suspected isolation or safety issue', now)
+    if (pack) {
+      pack.events.push({ action: 'job', job: j.id, time: now })
+    }
+    if (j.hold || j.start === 'fault') invalidatePack(s, j, 'New pack fault or hold')
     s.jobs.push(j)
     return j.id
   }
-  const j = s.jobs.find((x) => x.id === p.job)
-  must(j, 'Select a job first.')
+  const j = context(s, p.job)
+  must(j, 'Select a job or the shelf.')
+  if (isBench(j) && !p.id) {
+    must(
+      [
+        'path',
+        'profile',
+        'note',
+        'reuseProfile',
+        ...(j.id === 'shelf' ? ['add'] : ['hold', 'resolve']),
+      ].includes(act),
+      'Use a pack job for this action.',
+    )
+  }
+  if (act === 'link') {
+    const m = byId(s, p.id)
+    must(m && !isBench(j) && !j.moduleIds.includes(m.id), 'Select a module outside this job.')
+    j.moduleIds.push(m.id)
+    record(m, 'linked', now, { job: j.id }, j)
+    return m.id
+  }
   if (act === 'add') {
-    must(Array.isArray(p.rows) && p.rows.length > 0 && p.rows.length <= 100, 'Enter 1–100 modules.')
+    must(j.start !== 'single' && Array.isArray(p.rows) && p.rows.length > 0, 'Enter one or more modules.')
     for (const row of p.rows) {
       const m = buildModule(s, j, row, now)
       record(m, 'registered', now, row, j)
@@ -265,10 +457,13 @@ export function apply(s, p, now) {
       m && m.job !== j.id && !m.run && !m.hold && !m.wait && !isFitted(s, m),
       'Only a released, unheld loose module can transfer.',
     )
-    const old = s.jobs.find((x) => x.id === m.job)
+    const old = context(s, m.job)
+    must(old && !isBench(j) && !j.moduleIds.includes(m.id), 'Use the global module list to link this module.')
     must(!old.hold, 'Review the source job hold first.')
     checkIdentity(s, j, text(p.label, 'New label', 48), m.serial, m.id)
     touch(m, old, 'Transferred')
+    markAffected(s, [m.id], 'Transferred')
+    j.moduleIds.push(m.id)
     record(m, 'transfer out', now, { reason: text(p.reason, 'Reason'), to: j.id }, old)
     reset(m)
     Object.assign(m, { job: j.id, label: p.label.trim(), location: text(p.location, 'Location') })
@@ -277,8 +472,9 @@ export function apply(s, p, now) {
   }
   if (p.id) {
     const m = byId(s, p.id)
-    must(m && m.job === j.id, 'Module does not belong to this job.')
+    must(m && (j.id === 'shelf' || j.moduleIds.includes(m.id)), 'Link the module to this job first.')
     moduleAction(s, j, m, act, p, now)
+    if (act !== 'note') markAffected(s, [m.id], m.label + ' · ' + act, j)
     record(m, act, now, act === 'start' ? { ...p, methodSnapshot: m.run.profile } : p, j)
     return m.id
   }
@@ -293,9 +489,12 @@ export function apply(s, p, now) {
       reviewHold(j, p)
       break
     case 'diagnostic': {
-      const block = p.block ? integer(p.block, 'block', 1, 14) : null
+      const block = p.block ? integer(p.block, 'block', 1, blockCount(j)) : null
       const volts = Array.isArray(p.volts) ? p.volts.map((v) => value(v, 'block voltage', 0, 30)) : []
-      must([0, 14].includes(volts.length), 'Enter all 14 comparable block readings or leave the group blank.')
+      must(
+        [0, blockCount(j)].includes(volts.length),
+        'Enter all ' + blockCount(j) + ' comparable block readings or leave the group blank.',
+      )
       j.diagnostic = {
         source: text(p.source, 'Original source pack'),
         codes: text(p.codes, 'Fault or symptoms'),
@@ -314,24 +513,28 @@ export function apply(s, p, now) {
     }
     case 'review':
       must(j.start !== 'fault' || j.diagnostic, 'Record initial fault evidence first.')
-      must(!j.hold && p.confirm === true, 'Resolve pack holds and confirm qualified review.')
+      must(!j.hold, 'Resolve the recorded issue first.')
       j.review = {
-        ref: text(p.ref, 'Applicable Toyota service reference and revision'),
-        direction: j.start === 'stock' ? optional(p.direction) : text(p.direction, 'Verified slot 1, direction and ECU mapping'),
-        outcome: text(p.outcome, 'Diagnostic findings and safe scope of work', 1000),
-        reviewer: text(p.reviewer, 'Reviewer'),
+        ref: optional(p.ref),
+        direction:
+          j.start === 'stock'
+            ? optional(p.direction)
+            : text(p.direction, 'Verified slot 1, direction and ECU mapping'),
+        outcome: p.outcome ? text(p.outcome, 'Findings', 1000) : '',
+        reviewer: optional(p.reviewer),
         at: now,
       }
       dirty(j, 'Service review updated')
       break
+    case 'reuseProfile': {
+      const src = context(s, p.sourceId)
+      must(src?.profile && src !== j, 'Select a saved method.')
+      j.profile = structuredClone(src.profile)
+      break
+    }
     case 'profile':
-      must(
-        !j.hold && j.review && p.confirm === true,
-        'Complete service review and confirm the bench procedure.',
-      )
       for (const k of [
         'ref',
-        'reviewer',
         'firmware',
         'setup',
         'sequence',
@@ -342,12 +545,11 @@ export function apply(s, p, now) {
         'criteria',
       ])
         text(p[k], k, 800)
+      if (p.provenance) one(p.provenance, ['workshop', 'community', 'manual', 'combined'])
       j.profile = { ...p, at: now }
       break
     case 'path':
       j.path = one(p.path, Object.keys(paths))
-      text(p.reason, 'Reason for switching path')
-      for (const m of members(s, j)) m.grade = 'pending'
       dirty(j, 'Path changed')
       break
     case 'plan': {
@@ -357,10 +559,17 @@ export function apply(s, p, now) {
       must(j.start !== 'built', 'Use the actual build record for assembled packs.')
       must(p.confirm === true, 'Confirm comparison and individual exceptions.')
       const priorLocks = j.plan?.lockedSlots ?? []
-      const lockedSlots = p.lockedSlots === undefined ? priorLocks :
-        [...new Set(optional(p.lockedSlots).split(/[,\s]+/).filter(Boolean).map(
-          (slot) => integer(slot, 'Locked slot', 1, 28),
-        ))].sort((a, b) => a - b)
+      const lockedSlots =
+        p.lockedSlots === undefined
+          ? priorLocks
+          : [
+              ...new Set(
+                optional(p.lockedSlots)
+                  .split(/[,\s]+/)
+                  .filter(Boolean)
+                  .map((slot) => integer(slot, 'Locked slot', 1, j.size)),
+              ),
+            ].sort((a, b) => a - b)
       const changesLock = priorLocks.some(
         (slot) => !lockedSlots.includes(slot) || j.plan.ids[slot - 1] !== p.ids[slot - 1],
       )
@@ -396,12 +605,14 @@ export function apply(s, p, now) {
         eligible(s, j, items)
       }
       must(!j.hold && j.review, 'Document applicable service review first.')
-      const old = forMap(s, j)
+      if (!j.packId) j.packId = newPack(s, j.name, j.size, now).id
+      const target = packById(s, j.packId)
+      must(!s.jobs.some((x) => x.packId === j.packId && x.hold), 'Review the recorded pack issue first.')
+      const old = target.slots.filter(Boolean).map((id) => byId(s, id))
       const removed = old.filter((m) => !items.includes(m))
       if (removed.length) {
         const location = text(p.removedLocation, 'Confirmed location for removed modules')
         for (const m of removed) {
-          reset(m)
           m.location = location
           record(m, 'removed from build', now, { layout: j.actual.rev, location }, j)
         }
@@ -411,7 +622,7 @@ export function apply(s, p, now) {
         ids: [...p.ids],
         at: now,
         source: text(p.source, 'Verification or build record'),
-        changedBlocks: Array.from({ length: 14 }, (_, i) => i + 1).filter(
+        changedBlocks: Array.from({ length: blockCount(j) }, (_, i) => i + 1).filter(
           (block) => j.actual && [2 * block - 2, 2 * block - 1].some((i) => j.actual.ids[i] !== p.ids[i]),
         ),
         direction: j.review.direction,
@@ -419,8 +630,10 @@ export function apply(s, p, now) {
         stale: null,
       }
       j.versions.push({ kind: 'actual', ...j.actual })
+      writeSlots(s, target, [...p.ids], now, j)
       items.forEach((m, i) => {
-        m.location = j.name + ' · slot ' + (i + 1)
+        m.location = target.name + ' · slot ' + (i + 1)
+        record(m, 'mapped', now, { packId: target.id, slot: i + 1, revision: j.actual.rev }, j)
       })
       j.qa = null
       j.followup = null
@@ -432,6 +645,8 @@ export function apply(s, p, now) {
           !j.hold &&
           j.actual &&
           !j.actual.stale &&
+          JSON.stringify(physical(s, j)) === JSON.stringify(j.actual.ids) &&
+          !s.jobs.some((other) => other.packId === j.packId && other.hold) &&
           (j.start === 'built' ||
             (j.plan && !j.plan.stale && JSON.stringify(j.plan.ids) === JSON.stringify(j.actual.ids))),
         'Confirm the current as-built layout and resolve holds first.',
@@ -446,7 +661,6 @@ export function apply(s, p, now) {
       if (j.start === 'built') text(p.build, 'Prior build evidence and limitations', 1000)
       for (const key in checks) must(p[key] === true, 'Missing check · ' + checks[key])
       text(p.ref, 'Service procedure')
-      text(p.reviewer, 'Reviewer')
       text(p.insulation, 'Pack-level test evidence including points, method and result', 1000)
       text(p.results, 'Checks, actual results and references', 1000)
       j.qa = { ...p, at: now, layout: j.actual.rev }
@@ -457,8 +671,8 @@ export function apply(s, p, now) {
       const fault = optional(p.fault)
       const volts = Array.isArray(p.volts) ? p.volts.map((v) => value(v, 'block voltage', 0, 30)) : []
       must(
-        [0, 14].includes(volts.length),
-        'Record all 14 comparable block readings or leave the group blank.',
+        [0, blockCount(j)].includes(volts.length),
+        'Record all ' + blockCount(j) + ' comparable block readings or leave the group blank.',
       )
       text(p.conditions, 'Conditions and observations', 1000)
       if (fault || p.concern === true) {
@@ -479,6 +693,7 @@ export function apply(s, p, now) {
     default:
       throw Error('Unknown job action.')
   }
+  if (j.hold || act === 'diagnostic') invalidatePack(s, j, 'Pack evidence changed')
   j.events.push({ ...p, time: now })
   return j.id
 }
@@ -486,7 +701,7 @@ export function apply(s, p, now) {
 function moduleAction(s, j, m, act, p, now) {
   const loose = () =>
     must(j.start !== 'built' && !isFitted(s, m), 'This module is recorded in an assembled pack.')
-  const ready = () => must(j.review && !j.hold && !m.hold, 'Complete service review and resolve holds first.')
+  const ready = () => must(!j.hold && !m.hold, 'Resolve the recorded issue first.')
   const idle = () => must(!m.run && !m.wait, 'Reconcile the current channel or pending reading first.')
   const invalidate = () => touch(m, j, act)
   switch (act) {
@@ -543,7 +758,7 @@ function moduleAction(s, j, m, act, p, now) {
         problem(m, text(p.notes, 'Describe concern'), now)
       } else {
         ready()
-        must(p.compatible === true, 'Verify physical identity, compatibility and method.')
+        if (act === 'screen') loose()
         const v = volt(p.v),
           ir = value(p.ir, 'AC resistance in mΩ', 0, 10000)
         must(v > 0 && ir > 0, 'Zero result requires a hold or observation, not a clear screen.')
@@ -583,15 +798,13 @@ function moduleAction(s, j, m, act, p, now) {
       ready()
       loose()
       idle()
-      must(
-        j.profile && m.screen && p.confirm === true,
-        'Review setup, screening and the approved bench method first.',
-      )
+      must(j.profile && m.screen, 'Save the screen and the bench method first.')
       must(!['reject', 'spare'].includes(m.grade), 'Return to retest first.')
       one(p.channel, channels)
       must(!inUse(s).some((x) => x.run.channel === p.channel), 'Channel is already occupied.')
       const phase = one(p.phase, ['charge', 'discharge'])
       m.run = {
+        job: j.id,
         phase,
         channel: p.channel,
         start: moment(p.at, now),
@@ -632,15 +845,21 @@ function moduleAction(s, j, m, act, p, now) {
           (r.phase === 'discharge' && mah > 6500)
         )
           problem(m, 'Unusual capacity, voltage or current. Reconcile the run.', now)
-        if (r.phase === 'discharge' && !m.hold && !j.hold && p.comparable === true)
+        const sourceHold = context(s, r.job || m.job)?.hold
+        if (r.phase === 'discharge' && !m.hold && !j.hold && !sourceHold && p.comparable === true)
           m.capacity = {
             mah,
             group: text(p.group, 'Comparable discharge method') + ' / ' + a + ' A / ' + r.profile.at,
             at,
           }
-        if (p.hours && !m.hold && !j.hold) {
+        if (p.hours && !m.hold && !j.hold && !sourceHold) {
           const hours = value(p.hours, 'wait in hours', 0.001, 10000)
-          m.wait = { kind: r.phase === 'charge' ? 'cooling' : 'rebound', start: at, due: dueAt(at, hours) }
+          m.wait = {
+            job: r.job || j.id,
+            kind: r.phase === 'charge' ? 'cooling' : 'rebound',
+            start: at,
+            due: dueAt(at, hours),
+          }
         }
       }
       invalidate()
@@ -663,6 +882,7 @@ function moduleAction(s, j, m, act, p, now) {
       m.retention = null
       must(volt(p.v) > 0, 'A zero baseline requires investigation.')
       m.wait = {
+        job: j.id,
         kind: 'retention',
         start: at,
         due: dueAt(at, value(p.hours, 'rest hours', 0.001, 10000)),
@@ -723,7 +943,6 @@ function moduleAction(s, j, m, act, p, now) {
       if (grade === 'candidate') {
         ready()
         must(!gaps(m, j).length, 'Missing · ' + gaps(m, j).join(', '))
-        must(p.confirm === true, 'Explicitly review individual evidence and any uncertainty.')
       }
       invalidate()
       m.grade = grade

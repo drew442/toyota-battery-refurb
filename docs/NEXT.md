@@ -1,47 +1,31 @@
 # Current work
 
-## Baseline
+**Start with a bench rehearsal on your phone.** The global inventory and main workflows are implemented. Preserve an existing deployment. Use synthetic data for tests.
 
-This is a runnable seed. It deliberately starts empty. `app/domain.mjs` validates actions. `app/store.mjs` commits an event, the materialised workshop and uniqueness indexes in one SQLite transaction. `app/server.mjs` serves the JSON API and an explicit asset list. `app/ui.mjs` renders the operator workflow. `scripts/store.mjs` handles backups. The starter targets a single operator with occasional stale tabs, not concurrent technicians.
+## Current scope
 
-The first delivery priority is fast, repeatable **evidence capture and planning**. A complete refurbishment or successful return to service cannot be promised in hours. Run the short path while keeping unconfirmed steps visible. An assembled job can document an existing build and its limitations without re-entering all bench runs.
+- The shelf supports independent single or batch intake, fast and full paths, screens, comparisons, decisions, two F6 units and due observations. No pack, job or qualification declaration is required for shelf testing.
+- Each module has one ID, serial if available, friendly name, readings and event history. Each job links its modules. The old module.job field remains for compatibility with the original identity index. Use members(), linked() and the global pack slots for current relationships.
+- A pack has 20, 21, 28, 30, 32, 34, 38 or 40 positions. The paired display does not establish a vehicle profile. A 21-slot pack shows one unpaired slot. Confirm the real ECU map before adding other grouping rules.
+- One module or pack may have many jobs. Deletion is reversible. Moves, corrections and new faults invalidate dependent decisions. Old maps are historical. A move records a physical change. A link records job membership.
+- The instrument guide and [workshop library](reference/README.md) keep measured behaviour, equipment specifications and proposed methods distinct. A test can cite PriusChat, a workshop test, a manual or combined sources. Active settings stay with each run.
+- Jobs on older databases keep their IDs and records. The inventory projection runs on read and is written with the next submitted event. See [operations](RUN.md) for backups and rollback.
 
-### What already works
+## Next milestone for the CLI
 
-- Three intake routes, operator-selected paths, fault details and 14-value block snapshots, holds, incident notes and service review.
-- Single or batch registration, global serial collision checks, a local QR photo helper when supported, keyboard input, exact identity lookup, history, transfer of free modules, screen-and-next, group medians and individual decisions.
-- Eight manually occupied channels across jobs, recorded profile revisions, conditional discharge credit, manual release, late checks, interruptions, retention and external load evidence.
-- Manual order with a pair preview and 28-unique-ID rule, independent physical order, layout revisions, invalidation, assembly record, vehicle outcome, printable report, backup, restore and exports.
+1. Review the current checkout and run the isolated checks. Use [the walkthrough](WORKFLOW.md). Preserve operator data. Leave the running workshop alone if it is in use.
+2. Rehearse the short route from an empty shelf. Register stock by QR and by paste. Test one module and review its finding, evidence and next action. Check the same ID from a slot and a second job. Check deletion, restoration and the previous database format.
+3. Rehearse an existing repair and a build with a non-default slot count. Review actual positions, replacement history, the changed blocks and the report. Check the two F6 units, storage recovery and stale submissions. Fix concrete failures in scope.
+4. Test a physical phone over the private HTTPS route when available. The automated browser uses a generated QR and a simulated video stream. Record actual hardware or operator testing separately. Keep the camera opt-in. Observe where an operator hesitates and reduce repeat entry.
+5. Update these notes with what was tested and any unresolved findings. Do not create a second stack or replace a working deployment to demonstrate a test.
 
-### Limitations to preserve visibly
+## Known limits
 
-- The UI records independently supplied procedures and operator judgement. Text fields cannot validate the electrical method, guard hardware, authenticate professional qualifications or guarantee comparable conditions.
-- This version can record phase attempts. It does not execute an ordered multi-cycle protocol or calculate a universal health grade. It does not infer a discharged capacity from old records. A new discharge invalidates the previous active figure. Earlier attempts remain in history.
-- Timers are recalculated when a view loads. Use Refresh after an interruption. There are no push notifications or autonomous safety actions. Only confirmed saves persist. Device-local inputs are displayed as Sydney time after saving.
-- QR photos require a browser with native QR detection. Type, paste or use a keyboard scanner elsewhere. No direct camera stream, charger, serial, OBD, Bluetooth or relay integration.
-- The supported target geometry is NHW20. Donor identity is unrestricted, compatibility is reviewed. Additional packs require their own confirmed profile. As-built slots are retained until a verified replacement map. A full physical teardown and release workflow is still needed.
-- SQLite contains the full record. JSON is a readable snapshot. CSV is an event extract. They are not restore formats. The application has no multi-user access model.
-
-## Local milestone status
-
-- Loose stock can be registered before the service review. Screening still requires a qualified scope review. Planning and actual mapping require a confirmed physical direction. A fault starts with diagnostic evidence, and an assembled pack starts with its service reference and build sheet.
-- Dialog drafts are recoverable in the same browser tab. On conflict, close, refresh, reopen the same record and restore the fields. Recheck the current record and re-enter confirmations before saving. Drafts are browser-local and do not create workshop events.
-- Fast review shows the group range, median, individual deviations and exclusions alongside the individual disposition. Mark an outlier for retest to put it in the Today queue, then repeat from the module record. The external RC3563 form captures the report, actual observation time, instrument, method, status and uncertainty. Only explicitly reviewed comparable readings populate the current screen.
-- Actual order can be entered by slot or pasted from a build sheet using labels or serials. The plan preserves locked positions unless the reviewer explicitly approves a change. The revised map retains prior revisions and identifies changed blocks. Substitution requires a confirmed location for the removed stock and fresh pack verification. The report includes the latest vehicle evidence and its fitted revision.
-- Tested on WSL2 with Node 24, isolated Compose and real Chromium at 360 and 1366 CSS pixels. The browser rehearsal covers stock, stale submission recovery, a fault hold, actual order by serial, independent verification, a returning fault, report and backup download. The Node suite also verifies clean restore with an occupied channel, due reading, hold and fitted map. The existing loopback deployment at port 8787 was healthy and was left in place. There is no database migration.
-- Still open for this milestone: an observed novice session and physical phone access. Forms on the job creation page do not have dialog draft recovery. Qualified equipment settings and actual pack checks still depend on the applicable procedures. No hardware or real workshop data was used for the rehearsal.
-
-## First milestone for the local CLI
-
-Work in this order. Do not wait on the custom load tester or a complete technical library to improve software.
-
-1. **Prove the local environment.** Review the current tests. Use the isolated Docker rehearsal and an empty workshop, confirm persistence, local phone access if configured, and backup recovery. Do not write test data into the workshop volume.
-2. **Reduce first-use friction.** Watch a novice move from all three starting points. Make the first unresolved prerequisite the primary action. Separate office intake from technical work. Allow unknown pack orientation during loose stock intake, require confirmed layout at planning. Explain terms inline. Make an interrupted form recoverable without creating a result. Support reconnect and conflict recovery without silently replaying a stale submission.
-3. **Finish the fast review.** On a comparable set, expose the individual readings, signed deviations, missing observations, min/max and median, reasons for exclusions and retest actions. Add a guided second pass for outliers and a direct next decision. No silent auto-pass. Support existing traceable, comparable external data through a new explicit method and evidence screen. Keep the entered source, actual time, instrument, status and uncertainty.
-4. **Verify the physical map.** Make slot-by-slot label or serial confirmation easy on a phone. Show the confirmed reference end, block number and two actual IDs. Support swaps, substitutions and a controlled return of removed modules to inventory. Preserve the prior installed revision. Flag affected blocks and require re-review. Compare pair gaps and sums only within matching groups. Preserve a technician's locks and require approval before changing a draft.
-5. **Prove closeout.** A new safety concern must still be recordable when an ordinary step is blocked. Save the independent pack verification and post-work evidence. A returning fault reopens the job and identifies the actual fitted revision. Print evidence, omissions and follow-up. Run the tests, document limitations and leave the application ready to open.
-
-Stop expanding the first milestone once the exercises below work with synthetic data and the local launch command succeeds, or a specific external dependency is documented. Keep long-term work separate.
+- The app records operator observations. It does not control equipment, verify a procedure, calculate a universal grade or authorise installation.
+- Fast explicitly permits omitted tests. Full requires comparable evidence. The app tracks phase attempts and method snapshots. It does not execute a cycle sequence. Use Refresh to recalculate reminders.
+- A saved event persists in SQLite. Draft recovery is tab-local for dialogs. The new-job page has no draft recovery. The unit tests use synthetic records. Physical phone scanning, the exact F6 firmware and vehicle-specific procedures need local verification.
+- The service is for one operator. The full workshop snapshot is loaded and committed as one transaction. Split very large paste submissions if they exceed the 2 MB request limit.
+- Support for phone and desktop screens, real Chromium, isolated Docker, storage recovery and the latest test scope is in [the runbook](RUN.md).
 
 ## Rehearsal matrix
 
@@ -58,4 +42,4 @@ Stop expanding the first milestone once the exercises below work with synthetic 
 
 ## After the first milestone
 
-Implement structured bench protocols with frozen settings, review windows, validated event order, repeat attempts and per-channel history. Then add opt-in matching suggestions, qualified alternative measurement methods, further verified Toyota NiMH geometries and richer audit exports. Treat the separate pulse tester as an independent project. Keep this app manual even when that device becomes available.
+Implement structured bench protocols with frozen settings, review windows, validated event order, repeat attempts and per-channel history. Then add opt-in matching suggestions, qualified alternative measurement methods, vehicle-specific block maps and richer audit exports. Treat the separate pulse tester as an independent project. Keep this app manual even when that device becomes available.

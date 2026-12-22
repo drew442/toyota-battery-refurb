@@ -1,4 +1,5 @@
 """Optional real-browser test. Requires Python Playwright and Chromium. Uses disposable data."""
+import base64
 import os
 import socket
 import subprocess
@@ -6,7 +7,7 @@ import tempfile
 import time
 import urllib.request
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -37,6 +38,7 @@ def run(browser, base, w):
         page.locator("dialog:not([open]), dialog[open] #error:not(:empty)").first.wait_for(state="attached")
         assert not page.locator("dialog").is_visible(), page.locator("#error").inner_text()
 
+    click("New job")
     page.check('[name=start][value=stock]')
     page.check('[name=path][value=fast]')
     field("name", "Test "+str(w))
@@ -46,14 +48,8 @@ def run(browser, base, w):
     click("Add modules")
     field("location", "Shelf 2")
     field("lines", f"8,000{w},8\nn8,ABC{w},9")
-    check("confirm")
     save()
     click("Today")
-    click("Record review")
-    for name in ["ref", "reviewer", "outcome"]:
-        field(name, "Fictional procedure / simulation")
-    check("confirm")
-    save()
     click("Modules")
     click("Screen")
     field("v", "7.8")
@@ -77,7 +73,6 @@ def run(browser, base, w):
     field("ir", "7.1")
     field("group", "Synthetic")
     field("temp", "22")
-    check("compatible")
     shot("screen")
     click("Save and screen next · n8")
     page.get_by_role("alert").get_by_text("Another tab saved first", exact=False).wait_for()
@@ -86,18 +81,15 @@ def run(browser, base, w):
     click("Screen")
     click("Restore unsaved fields")
     assert page.locator('[name="ir"]').input_value() == "7.1"
-    assert not page.locator('[name="compatible"]').is_checked()
-    check("compatible")
     click("Save and screen next · n8")
     page.get_by_text("RC3563 screen · n8", exact=True).wait_for()
     for name in ["v", "ir", "temp"]:
         assert page.locator(f'[name="{name}"]').input_value() == ""
     assert page.locator('[name="group"]').input_value()=="Synthetic"
     click("Close")
-    click("Disposition")
+    click("Record decision")
     page.select_option('[name=grade]', "candidate")
     field("reason", "Simulation, no load measurement")
-    check("confirm")
     save()
     click("Today")
     shot("today")
@@ -108,13 +100,12 @@ def run(browser, base, w):
     field("label", "Spare")
     field("serial", "000-Z-"+str(w))
     field("location","Shelf 3")
-    check("confirm")
     save()
     page.get_by_role("heading", name="Spare", exact=True).wait_for()
     click("Find serial")
     field("lookup", f"ABC{w}")
     click("View")
-    page.locator("main [data-go=hold]").click()
+    page.locator('main [data-go=hold][data-id^=m]').click()
     field("reason", "Review required")
     save()
     page.reload()
@@ -131,6 +122,7 @@ def run(browser, base, w):
     assert Path(download.value.path()).read_bytes().startswith(b"SQLite format 3")
     def create(start, name):
         click("Jobs")
+        click("New job")
         page.check(f'[name=start][value={start}]')
         page.check('[name=path][value=fast]')
         field("name", f"{name} {w}")
@@ -153,14 +145,12 @@ def run(browser, base, w):
 
     create("built", "Synthetic build")
     click("Record review")
-    for name in ["ref", "reviewer", "direction", "outcome"]:
+    for name in ["ref", "direction", "outcome"]:
         field(name, "Fictional build reference")
-    check("confirm")
     save()
     click("Add modules")
     field("location", "Training build sheet")
     field("lines", "\n".join(f"{i:02d},SYN-{w}-{i:02d},{i}" for i in range(1, 29)))
-    check("confirm")
     save()
     click("Pack")
     click("Record actual order")
@@ -188,6 +178,88 @@ def run(browser, base, w):
     click("Print report")
     page.get_by_text("Latest vehicle evidence", exact=True).wait_for()
     shot("report")
+
+    click("Jobs")
+    click("Open bench")
+    shot("shelf")
+    click("Single module or QR")
+    field("label", f"Local-{w}")
+    # A fixed, synthetic QR matrix for the text 000TEST-QR-08. No camera or network needed.
+    if w == 360:
+        png = page.evaluate("""bits => {
+          const c = document.createElement('canvas')
+          c.width = c.height = 290
+          const ctx = c.getContext('2d')
+          ctx.fillStyle = 'white'
+          ctx.fillRect(0,0,290,290)
+          ctx.fillStyle = 'black'
+          for (let i=0;i<bits.length;i++) if(bits[i]==='1') ctx.fillRect((4+i%21)*10,(4+Math.floor(i/21))*10,10,10)
+          window.fakeQR = c
+          window.mockStream = () => {
+            const stream = c.captureStream(5)
+            ctx.fillRect(0,0,1,1)
+            window.mockTrack = stream.getVideoTracks()[0]
+            return stream
+          }
+          navigator.mediaDevices.getUserMedia = async () => { throw new Error('Access denied') }
+          return c.toDataURL()
+        }""", "111111101000101111111100000101101001000001101110101111101011101101110101010101011101101110100111101011101100000101010101000001111111101010101111111000000000000000000000110011100000100101111000001011000101010111011100110010101001000010011010011101011000001011100001010111011000000001011101010011111111100001000101101100000101100000111101101110101110111100001101110100010111101111101110100100100111000100000101111100101101111111101111011010011")
+        click("Scan QR")
+        page.get_by_text("Camera unavailable.", exact=False).wait_for()
+        page.evaluate("navigator.mediaDevices.getUserMedia = async () => mockStream()")
+        click("Scan QR")
+        expect(page.locator("[name=serial]")).to_have_value("000TEST-QR-08")
+        assert page.evaluate("mockTrack.readyState === 'ended'")
+        field("serial", "")
+        page.locator("[data-qr]").set_input_files({
+            "name":"test.png","mimeType":"image/png","buffer":base64.b64decode(png.split(",")[1])})
+        expect(page.locator("[name=serial]")).to_have_value("000TEST-QR-08")
+        page.evaluate("""() => {
+          navigator.mediaDevices.getUserMedia = () => new Promise(resolve => { window.pendingCamera = resolve })
+        }""")
+        click("Scan QR")
+        click("Stop camera")
+        page.evaluate("pendingCamera(mockStream())")
+        assert page.evaluate("mockTrack.readyState === 'ended'")
+    save()
+    click("Record screen")
+    page.select_option('[name=condition]', "clear")
+    for n,v in dict(v="7.8",ir="7.2",temp="24",group="Trial").items():
+        field(n,v)
+    save()
+    shot("finding")
+    click("Move")
+    field("location", "Bin 4")
+    save()
+    click("Packs")
+    click("Add pack")
+    field("name","Tray "+str(w))
+    page.select_option('[name=size]', "21")
+    save()
+    page.get_by_text("Unpaired",exact=True).wait_for()
+    click("Assign")
+    page.locator("[name=moduleId]").select_option(label=f"Local-{w} · " +
+      ("000TEST-QR-08" if w==360 else page.evaluate("""async ()=> (await (await fetch('/api/state')).json()).state.modules.at(-1).id"""))+" · Bin 4")
+    save()
+    shot("slots")
+    click(f"Local-{w}")
+    click("Start single job")
+    field("name",f"Independent {w}")
+    save()
+    assert page.get_by_role("button",name="Transcribe prior screen").count()
+    click("Move")
+    field("location","Shelf 4")
+    save()
+    page.get_by_role("button", name="Repeat screen").wait_for()
+    click("Records")
+    click("Delete job")
+    save()
+    page.get_by_text("Deleted jobs ·",exact=False).click()
+    click("Restore")
+    save()
+    page.locator("main").get_by_text(f"Independent {w}",exact=True).wait_for()
+    shot("home")
+    print("OK", w, "px · shelf, QR at 360 px, slot assignment, single job, move, delete and restore")
 
     assert not errors, errors
     page.close()

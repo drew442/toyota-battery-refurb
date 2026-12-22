@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { apply, blank, requireThat } from './domain.mjs'
+import { apply, blank, inventoryState, requireThat } from './domain.mjs'
 
 export const location = () => join(process.env.DATA_DIR || 'data', 'bench.sqlite')
 export const digest = (bytes) => createHash('sha256').update(bytes).digest('hex')
@@ -26,7 +26,8 @@ export function openStore(path = location()) {
     db.prepare('INSERT INTO workshop VALUES(1,0,?)').run(JSON.stringify(blank()))
     db.exec('COMMIT')
   }
-  const state = () => JSON.parse(db.prepare('SELECT body FROM workshop WHERE id=1').get().body)
+  const state = () =>
+    inventoryState(JSON.parse(db.prepare('SELECT body FROM workshop WHERE id=1').get().body))
   function save({ version, token, command }, now = new Date().toISOString()) {
     requireThat(typeof token === 'string' && /^[a-zA-Z0-9-]{8,80}$/.test(token), 'Missing submission ID.')
     requireThat(command && typeof command === 'object' && !Array.isArray(command), 'Invalid command.')
@@ -101,7 +102,10 @@ export function csv(s) {
   for (const m of s.modules)
     for (const e of m.history)
       rows.push([m.id, e.job, e.label, m.serial, e.time, e.action, JSON.stringify(e.details)])
-  for (const j of s.jobs)
+  for (const j of [s.shelf, ...s.jobs, ...s.deletedJobs])
     for (const e of j.events) rows.push(['', j.id, '', '', e.time, e.action, JSON.stringify(e)])
+  for (const pack of s.packs)
+    for (const e of pack.events)
+      rows.push([pack.id, e.job, pack.name, '', e.time, e.action || 'slots', JSON.stringify(e)])
   return rows.map((r) => r.map(quote).join(',')).join('\r\n') + '\r\n'
 }

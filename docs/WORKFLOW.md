@@ -1,14 +1,20 @@
 # Operator walkthrough
 
-The aim of each screen is to identify one physical item, ask for the next useful observation and explain the consequence. Work from **Today**. Save after each real event. The log never controls the equipment or determines electrical safety.
+**Choose Shelf to test spare modules. Choose Packs to record physical positions. Choose New job to work on a repair or build.** One module can appear in many jobs. Save each measurement against the same module.
 
-## 1. Choose where you are
+## 1. Start where you are
 
-**A fault and replacement stock.** Preserve symptoms, all DTCs including information codes, scan conditions, freeze frame and any 14 simultaneous block readings before the evidence is lost. Record the vehicle and original pack identity. A code for a weak block identifies a pair for investigation. It does not identify a defective member. A voltage-sensing fault, corrosion, cooling fault or isolation issue needs its own diagnosis. Follow the relevant diagnostic tree. Record the verified block-numbering reference and the result of that investigation before choosing donors.
+**Loose stock.** Select **Shelf → Single module or QR** or **Paste labels**. Add as many modules as needed. You do not need a job, a pack or a review form. Select **Screen** and record the readings. Use **Next** to see tests and readings due. Select **Change path** to choose the scope.
 
-**Loose modules.** Create a job, then register the items in hand. A source lot may contain any number of candidates. If the pack mapping or approved procedure is unknown, record inventory and observations and keep the affected technical work pending. Use the same screen for new, supplied-as-good, used and refurbished modules.
+**One module.** Open it from a slot, the shelf or **Find serial**. Select **Start single job**. This creates a job for that ID. It keeps earlier readings. For a fitted module you can inspect history or enter existing evidence. Record a move to the shelf after physical removal before you start an individual bench test.
 
-**Already assembled.** Use the build record. Confirm the verified direction and reconcile all 28 actual labels in order. Do not open a pack for an identity scan. Record the source of the build evidence and its limitations. Use the pre-install checks and vehicle outcome. If any evidence is missing, record it in a note or place a hold. Do not attest to an unperformed check. The Full option cannot turn a build sheet without test data into full characterisation.
+**Pack register.** Select **Packs → Add pack**. Choose 20, 21, 28, 30, 32, 34, 38 or 40 slots. Select **Assign** for an empty slot or **Move** for a module. A move frees its previous slot and keeps its ID. Use the slot view for partial packs. Each pair has two positions. Slot 21 in a 21-slot pack has no partner. Verify the actual block map against the vehicle information.
+
+**Fault.** Select the existing pack in a new repair job. Keep codes, details, scan conditions and any simultaneous block readings. A weak block identifies a pair to investigate. Check both modules and the sense circuit. Record the slot direction before planning. Use **Find serial → Link here** for a spare. Linking it leaves its location unchanged.
+
+**Assembled pack.** Start a job for that pack. Record slot direction and reconcile each actual position with the build record. On **Checks**, record pack verification and follow-up. Do not open a pack just to scan a label.
+
+**Delete a job.** Use **Jobs → Delete**. A job with a recorded issue or its own unfinished test remains active until you reconcile it. Deletion keeps readings and locations. Open **Deleted jobs → Restore** to recover the job.
 
 ## 2. Choose how much evidence to collect
 
@@ -20,16 +26,16 @@ The aim of each screen is to identify one physical item, ask for the next useful
 | When should I change course? | A new adverse result, disagreement between methods, suspect isolation, low confidence or recurring fault calls for investigation. | Stop repeating cycles if criteria, limits or safety cannot be verified. Record the reason and route to review. |
 | What stays mandatory? | Qualified work, unresolved-hazard controls, independent as-built and pack checks | The same checks |
 
-A quick result is most useful with traceable, compatible stock and a correctly diagnosed fault. Unknown loose modules can be **triaged** quickly. Avoid relying on voltage alone, an advertised rating or a single resistance reading. Fast is an explicit uncertainty choice, never a way to clear a fault. Changing path resets decisions and requires renewed review.
+A quick result is most useful with traceable, compatible stock and a correctly diagnosed fault. Unknown loose modules can be **triaged** quickly. Avoid relying on voltage alone, an advertised rating or a single resistance reading. Fast is an explicit uncertainty choice, never a way to clear a fault. Changing path rechecks the evidence requirements and flags the job layout for review.
 
 ## 3. Identify and screen
 
 1. In **Modules**, choose **Single module or QR** or **Paste labels**. Use the module serial, distinct from a pack barcode. Use intact text, including leading zeros. A short name such as `D03` is useful at the bench. Keep each original slot with its own source. If the serial is unreadable, leave it blank, attach a durable temporary name and resolve any ambiguity before using the module.
-2. For batch entry use `friendly name,serial,original slot` with one item per line. Only the first field is mandatory. Use single entry for serials containing commas. **Fill 01–28** creates editable names and original positions. Check the verified orientation before saving. Search first when reusing stock. Transfer an existing free record to retain its history.
-3. Review the technical scope with the qualified operator. Confirm the applicable procedure and revision, appropriate isolation and verification, PPE, tools, stable fixture, restraint, cooling, ventilation, dry clean conditions and instrument suitability. Bench equipment must be used only on a separately isolated module under a reviewed procedure. No charger or handheld internal resistance meter is approved here for a live series string.
-4. Check the physical label, source, terminal condition, enclosure, contamination, leakage, thermal damage, swelling and compatibility. Use **Hold** for a concern and follow the applicable safety or incident procedure. A hold never disconnects anything. Record the event, safe disposition, reviewer, recheck and reference separately.
+2. For batch entry use `friendly name,serial,original slot` with one item per line. Only the first field is mandatory. Use single entry for serials containing commas. A pack job can fill numbered labels for the selected size. Check the verified orientation before saving. Search first when reusing stock. Use **Link here** to reuse an existing record.
+3. Keep the module ID, QR serial, friendly name, source and current slot separate. A scanner fills the serial field. Check it before you save.
+4. Check the condition of the module. Use **Hold** to record a specific problem. Record the actual finding and recheck on the same module.
 5. For a reviewed RC3563 screen, use the same four-wire contact locations and range on comparable modules. Record stable DC V and AC resistance in **milliohms**. Record the actual temperature, measurement time and group. Define the group by meter, range, preparation, rest, temperature band and contact method. Retry an unstable contact only under the procedure. Preserve the first observation.
-6. Use **Save and screen next** to walk the batch. Compare the group median and individual deviations. Recheck outliers and review individual evidence before **Disposition**. Use candidate, retest, spare or reject and explain why. A candidate is available for planning only.
+6. Use **Save and screen next** to walk the batch. Compare the group median and individual deviations. Recheck outliers and review individual evidence before **Record decision**. Use candidate, retest, spare or reject and explain why. A candidate is available for planning only.
 
 ## 4. Work without the unfinished pulse fixture
 
@@ -39,7 +45,7 @@ A quick result is most useful with traceable, compatible stock and a correctly d
 
 ## 5. Record an F6 session
 
-The settings shown at the bench must come from a reviewed method for the actual hardware. See [instrument reference](EVIDENCE.md). The software can store the method and prompt for a record. It cannot validate its electrical safety.
+Use **F6 bench → Save bench method**. Record your workshop test, a specific community procedure or the relevant manual. Use **Reuse method** to copy that revision into a different job. See [instrument reference](EVIDENCE.md). The software can store the method and prompt for a record. It cannot validate its electrical safety.
 
 1. Record the F6 units and firmware, channel permissions, supply and input limits, cell count and chemistry, phase order, charge and discharge settings, termination method and units, protective limits by phase, rest windows, restraint, cooling, supervision, stop rules and comparison criteria. Keep protections enabled. Do not make a live method from a historical example.
 2. Confirm the ID and actual channel. Use **Log F6 start** only after the actual start is observed. Enter cycle number, set and observed A independently, displayed settings and time. Each method revision is frozen for the run. The eight cards are locations, not a claim that eight outputs are electrically independent.
@@ -49,7 +55,7 @@ The settings shown at the bench must come from a reviewed method for the actual 
 
 ## 6. Plan and verify
 
-Select only compatible, individually reviewed candidates. If short, identify what is missing or source more stock. Review the weakest member of each pair, gap in comparable discharge capacity, paired AC resistance, rested voltage difference and comparable sag. Do not pair an unacceptable module with a strong one to conceal it. The initial selection order is editable inventory order. It carries no claim of optimal matching.
+Open **Pack → Set slot direction**. Select compatible, individually reviewed candidates. Use @ followed by the module ID if friendly names repeat, for example @m7. If short, identify what is missing or source more stock. Review the weakest member of each pair, gap in comparable discharge capacity, paired AC resistance, rested voltage difference and comparable sag. Do not pair an unacceptable module with a strong one to conceal it. The initial selection order is editable inventory order. It carries no claim of optimal matching.
 
 Use the confirmed block 1 end and consecutive pairs. Enter the **actual order** independently from the physical build record. Any discrepancy means review before saving. Log the final preparation method and actual verification readings. Equal open-circuit V or equal input mAh alone cannot prove matched state of charge.
 

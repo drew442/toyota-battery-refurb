@@ -28,13 +28,20 @@ const result = await fetch(api+'action',{method:'POST',headers:{'Content-Type':'
   body:JSON.stringify({token:crypto.randomUUID(),version:0,command:{
     action:'job',name:'Persistence check',vehicle:'Synthetic NHW20',operator:'Synthetic',start:'stock',path:'fast'}})})
 assert.equal(result.status,200)
+const shelf = await fetch(api+'action',{method:'POST',headers:{'Content-Type':'application/json','X-Workshop':'1'},
+  body:JSON.stringify({token:crypto.randomUUID(),version:1,command:{
+    action:'add',job:'shelf',rows:[{label:'Synthetic spare',serial:'000TEST',source:'Training',location:'Bin A'}]}})})
+assert.equal(shelf.status,200)
 NODE
 stack up -d --force-recreate --wait --wait-timeout 90
 stack exec -T bench node --input-type=module <<'NODE'
 import assert from 'node:assert/strict'
 const data=await (await fetch('http://127.0.0.1:8080/api/state')).json()
 assert.equal(data.state.jobs[0].name,'Persistence check')
-assert.equal(data.state.version,1)
+assert.equal(data.state.version,2)
+assert.equal(data.state.modules[0].serial,'000TEST')
+assert.deepEqual(data.state.jobs[0].moduleIds,[])
+assert.equal(data.state.packs.length,0)
 NODE
 stack exec -T bench node scripts/store.mjs backup /tmp/sample.sqlite
 stack exec -T -e DATA_DIR=/tmp/rehearsal bench node scripts/store.mjs restore /tmp/sample.sqlite

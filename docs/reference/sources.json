@@ -1,0 +1,30 @@
+{
+  "prius-20-dismantling": {
+    "url": "https://techinfo.toyota.com/techInfoPortal/staticcontent/en/techinfo/html/prelogin/docs/priusdisman2nd.pdf",
+    "sha256": "22f8130196ac6ac4ebfa6b6a87f56c2e86a8a01742b369348bd0cd025b6f5b6f"
+  },
+  "prius-20-emergency": {
+    "url": "https://techinfo.toyota.com/techInfoPortal/staticcontent/en/techinfo/html/prelogin/docs/2ndprius.pdf",
+    "sha256": "ef827273adaa045d30c519a1db295e678b91373ae540a56dacb970ae6935771f"
+  },
+  "rm1076e-p0a80": {
+    "url": "https://toyotamanuals.gitlab.io/PZ471-Z01S0-CA/htmlweb/rm/rm1076e/m_05_0672.pdf",
+    "sha256": "1bd29d272b41b62f4476fa3141ea860644de826ef88b82b726e026d7693c5d73"
+  },
+  "prius-2006-p0aa6": {
+    "url": "https://attachments.priuschat.com/attachment-files/2018/09/152885_2006_Prius_RM_-_DTC_P0AA6_Inspect_Proc.pdf",
+    "sha256": "f694d1a161e3014633ab309e0a15ae48df53b6dd23b93af70dda135ba45fab81"
+  },
+  "rc3563": {
+    "url": "https://raw.githubusercontent.com/ludwich66/RC3563/main/RC3563_Manual_English.pdf",
+    "sha256": "dcf2bf1d64727628dd7ffb81d986a7e254b0b9844a211598e9f9246c9859db27"
+  },
+  "hota-f6": {
+    "url": "https://4-max.co.uk/pdf/HOTA/HOTA-F6-User%20Manual.pdf",
+    "sha256": "6bcb25c218182e668a0c3d356cdefdebd6a7217e09e47ccb7d896ebcf19f517a"
+  },
+  "priuschat-summary": {
+    "url": "https://attachments.priuschat.com/attachment-files/2022/01/217491_Prius_Traction_battery_repair_summary_Part_1.pdf",
+    "sha256": "d239e9c318f64c203f2db3bd34762e6433e2d56ddde82da890d1009e81124565"
+  }
+}
