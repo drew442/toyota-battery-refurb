@@ -96,13 +96,12 @@ const pick = (n, t, o, sel = '') =>
     .join('')}</select></label>`
 const choice = (n, a, heading, sel = '') =>
   `<fieldset><legend>${esc(heading)}</legend><div class="choice">${a.map(([v, t, d]) => `<label><input type="radio" name="${n}" value="${v}" required ${sel === v ? 'checked' : ''}><span>${t}<small>${d}</small></span></label>`).join('')}</div></fieldset>`
+function localTime(precision = 16) {
+  const now = new Date()
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, precision)
+}
 const clock = (title = 'When observed · device local time') =>
-  input(
-    'at',
-    title,
-    new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16),
-    'datetime-local',
-  )
+  input('at', title, localTime(), 'datetime-local')
 const qrPhoto = (target) =>
   stack(
     row(
@@ -280,7 +279,57 @@ function go(to, id) {
   render()
   window.scrollTo(0, 0)
 }
+// Update local reminders only. Never fetch, submit or replace an open form on a clock tick.
+let reminderTimer, reminderState
+function watchReminders() {
+  clearTimeout(reminderTimer)
+  if (!s || $('#unlock') || !['home', 'today', 'inventory', 'module'].includes(page)) return
+  const visible = page === 'module' ? [m] : j ? members(s, j) : s.modules
+  const waits = visible.filter((x) => x?.wait)
+  const now = Date.now()
+  let delay = Infinity
+  reminderState = waits
+    .map(({ wait }) => {
+      const status = reviewStatus(wait, now)
+      if (status === 'Scheduled') delay = Math.min(delay, Date.parse(wait.due) - now)
+      if (status === 'Due now' && wait.until) delay = Math.min(delay, Date.parse(wait.until) + 1 - now)
+      return status
+    })
+    .join()
+  if (Number.isFinite(delay)) reminderTimer = setTimeout(updateReminders, Math.min(delay, 2147483647))
+}
+function updateReminders() {
+  const previous = reminderState
+  watchReminders()
+  if (previous === reminderState) return
+  const current = $('#reviewNow')
+  if (modal.open && current) current.textContent = reviewStatus(byId(s, editing.id).wait)
+  if (page === 'inventory') {
+    for (const label of root.querySelectorAll('[data-wait]'))
+      label.textContent = advice(byId(s, label.dataset.wait), j, s)
+    return
+  }
+  const expanded = [...root.querySelectorAll('details')].map((item) => item.open)
+  const focus = document.activeElement
+  const summary = [...root.querySelectorAll('summary')].indexOf(focus)
+  render()
+  root.querySelectorAll('details').forEach((item, i) => {
+    item.open = expanded[i]
+  })
+  if (summary >= 0) root.querySelectorAll('summary')[summary]?.focus({ preventScroll: true })
+  if (!modal.open && focus.dataset.go) {
+    const target = [...document.querySelectorAll('button[data-go]')].find(
+      (button) => button.dataset.go === focus.dataset.go && button.dataset.id === focus.dataset.id,
+    )
+    target?.focus({ preventScroll: true })
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) updateReminders()
+})
+window.addEventListener('pageshow', updateReminders)
 function render() {
+  watchReminders()
   root.dataset.view = page
   $('#userbar').innerHTML = row(
     page !== 'home' ? btn('Jobs', 'home', 'line') : '',
@@ -547,7 +596,14 @@ function benchNext() {
                 ' · ' +
                 (isFitted(s, x) ? 'Review the slot record' : advice(x, j, s)) +
                 (x.wait ? ' · ' + dt(x.wait.due) : ''),
-              openM(x),
+              x.wait &&
+                !x.run &&
+                !x.hold &&
+                !j.hold &&
+                activeJob(x) === j &&
+                reviewStatus(x.wait) !== 'Scheduled'
+                ? row(openM(x), primary('Record reading', 'recheck', x.id))
+                : openM(x),
             ),
           ),
         )
@@ -626,7 +682,7 @@ function today() {
               ]
             : due[0] && Date.parse(due[0].wait.due) <= Date.now()
               ? [
-                  'Reading due · ' + due[0].label,
+                  reviewStatus(due[0].wait) + ' · ' + due[0].label,
                   due[0].location + ' · ' + due[0].wait.kind + ' · ' + dt(due[0].wait.due),
                   'Review reading',
                   'module',
@@ -864,7 +920,7 @@ function inventory() {
             ) => `<article class="tile" data-match="${esc([x.label, x.serial, x.location, x.source, x.hold ? 'hold' : x.grade].join(' ').toLowerCase())}">
       <div class="split"><h2>${esc(x.label)}</h2>${mark(x)}</div>
       ${muted((x.serial || x.id) + ' · ' + x.location)}
-      <b>${esc(advice(x, j, s))}</b>${muted(peer(x))}
+      <b${x.wait ? ' data-wait="' + esc(x.id) + '"' : ''}>${esc(advice(x, j, s))}</b>${muted(peer(x))}
       ${row(btn('Open', 'module', '', x.id), btn('Move', 'place', '', x.id), stockAction(x))}
     </article>`,
           )
@@ -1427,11 +1483,13 @@ function previewReview() {
   const window = byId(s, editing.id).wait
   const valid = Number.isFinite(time) && time >= Date.parse(window.start)
   const timing = valid && reviewStatus(window, time)
-  status.textContent = !valid
-    ? 'Check the observation time.'
-    : timing === 'Due now'
-      ? 'Within the recorded window'
-      : (timing === 'Scheduled' ? 'Early' : 'Late') + ' · Saving records a hold.'
+  status.textContent =
+    'Entered time · ' +
+    (!valid
+      ? 'Check the observation time.'
+      : timing === 'Due now'
+        ? 'Within the recorded window'
+        : (timing === 'Scheduled' ? 'Early' : 'Late') + ' · Saving records a hold.')
   status.className = timing === 'Due now' ? 'muted' : 'notice warn'
 }
 function restoreDraft(edit) {
@@ -1460,7 +1518,7 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
     }[action]
     if (hint) $('#entry').insertAdjacentHTML('afterbegin', notice(hint, 'warn'))
   }
-  if (action === 'screen' || action === 'decision' || action === 'add') {
+  if (['screen', 'decision', 'add', 'recheck'].includes(action)) {
     const entry = $('#entry')
     entry.classList.add('quickEntry')
     const bar = document.createElement('div')
@@ -1474,6 +1532,7 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
     const next = entry.querySelector('[data-next],[data-decide]')
     if (next) bar.append(next)
     entry.append(bar)
+    if (action === 'recheck') entry.elements.v.enterKeyHint = 'next'
     if (action === 'screen') {
       for (const name of ['v', 'ir', 'temp']) entry.elements[name].enterKeyHint = 'next'
     }
@@ -1484,10 +1543,9 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   if (action === 'actual') showScanSlot($('#entry'))
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
-  if (['screen', 'decision'].includes(action) && !modal.querySelector('[data-go=restoreDraft]'))
-    modal
-      .querySelector(action === 'screen' ? '[name=condition]' : '[name=grade]')
-      .focus({ preventScroll: true })
+  const focus = { screen: 'condition', decision: 'grade', recheck: 'v' }[action]
+  if (focus && !modal.querySelector('[data-go=restoreDraft]'))
+    $('#entry').elements[focus].focus({ preventScroll: true })
 }
 function nextLabel() {
   const taken = new Set(s.modules.map((x) => x.label.toLowerCase()))
@@ -1967,8 +2025,14 @@ function form(a, id, screenGroup = '') {
     case 'recheck':
       return show(
         'Record ' + x.wait.kind,
-        notice('Sydney · ' + reviewTime(x.wait)),
-        clock(),
+        muted([x.id, x.serial, x.location].filter(Boolean).join(' · ')),
+        '<div class="notice"><strong id="reviewNow" role="status">' +
+          esc(reviewStatus(x.wait)) +
+          '</strong> · Sydney · ' +
+          esc(reviewTime(x.wait)) +
+          '</div>',
+        input('at', 'When observed · device local time', localTime(23), 'datetime-local', true, 'step="any"'),
+        btn('Use current time', 'observedNow', 'text'),
         '<div id="reviewPreview" role="status"></div>',
         cols(num('v', 'Observed · V'), num('temp', 'Temperature · °C')),
         tick('confirm', 'Timing and conditions confirmed. Leave unchecked to record an exception.', false),
@@ -2399,6 +2463,12 @@ document.addEventListener('click', async (e) => {
       $('#newjob [name=fault]').dispatchEvent(new Event('input', { bubbles: true }))
       return
     }
+    if (a === 'observedNow') {
+      const at = button.form.elements.at
+      at.value = localTime(23)
+      at.dispatchEvent(new Event('input', { bubbles: true }))
+      return
+    }
     if (a === 'sameSetup') {
       const phase = button.form.elements.phase.value
       if (!phase) throw Error('Choose the observed phase first.')
@@ -2725,8 +2795,10 @@ document.addEventListener('input', (event) => {
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.isComposing) return
   const field = event.target
-  if (editing?.action === 'screen' && field.form?.id === 'entry') {
-    const next = { v: 'ir', ir: 'temp', temp: 'group' }[field.name]
+  if (field.form?.id === 'entry') {
+    const next = { screen: { v: 'ir', ir: 'temp', temp: 'group' }, recheck: { v: 'temp' } }[
+      editing?.action
+    ]?.[field.name]
     if (next) {
       event.preventDefault()
       if (field.reportValidity()) field.form.elements[next].focus()

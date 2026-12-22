@@ -1,5 +1,6 @@
 """Run two fictional F6 cycles on one shelf module and review the Full evidence."""
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from playwright.sync_api import expect
 
@@ -10,7 +11,59 @@ def at(minutes):
     return (datetime(2025, 2, 1) + timedelta(minutes=minutes)).isoformat(timespec="minutes")
 
 
-def full(browser, base, width):
+def reminders(browser, base, width, end):
+    """Move the browser clock through a saved window without touching the server clock."""
+    ctx = browser.new_context(viewport={"width": width, "height": 740}, timezone_id="Australia/Sydney")
+    tab = ctx.new_page()
+    start = datetime.fromisoformat(at(end + 29)).replace(tzinfo=ZoneInfo("Australia/Sydney"))
+    tab.clock.install(time=start - timedelta(minutes=1))
+    tab.clock.pause_at(start)
+    tab.goto(base)
+    before = tab.request.get(base + "/api/state").json()["state"]
+    tab.get_by_role("button", name="Shelf", exact=True).click()
+    tab.get_by_role("button", name="Next", exact=True).click()
+    expect(tab.locator("main")).to_contain_text("Scheduled")
+    tab.clock.fast_forward(60000)
+    expect(tab.locator("main")).to_contain_text("Due now", timeout=1200)
+    tab.get_by_role("button", name="Record reading", exact=True).click()
+    expect(tab.locator("#heading")).to_contain_text("M001")
+    expect(tab.locator("#entry")).to_contain_text("000-SIM-FULL")
+    expect(tab.locator('#entry [name="v"]')).to_be_focused()
+    tab.fill('#entry [name="v"]', "7.6")
+    tab.press('#entry [name="v"]', "Enter")
+    expect(tab.locator('#entry [name="temp"]')).to_be_focused()
+    expect(tab.locator(".saveBar button.primary")).to_be_in_viewport(ratio=1)
+    tab.check('#entry [name="confirm"]')
+    tab.clock.fast_forward(1800000)
+    expect(tab.locator("#reviewNow")).to_contain_text("Due now")
+    tab.clock.fast_forward(1000)
+    expect(tab.locator("#reviewNow")).to_contain_text("Window missed")
+    expect(tab.locator("#reviewPreview")).to_contain_text("Within")
+    expect(tab.locator('#entry [name="at"]')).to_have_value(at(end + 30))
+    expect(tab.locator('#entry [name="v"]')).to_have_value("7.6")
+    expect(tab.locator('#entry [name="confirm"]')).to_be_checked()
+    tab.get_by_role("button", name="Use current time").click()
+    expect(tab.locator('#entry [name="confirm"]')).not_to_be_checked()
+    expect(tab.locator('#entry [name="at"]')).to_have_value(at(end + 60) + ":01")
+    expect(tab.locator("#reviewPreview")).to_contain_text("Late")
+    assert tab.evaluate("document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth")
+    tab.get_by_role("button", name="Close", exact=True).click()
+    tab.get_by_role("button", name="Stock", exact=True).click()
+    tab.fill('[name="filter"]', "M001")
+    expect(tab.locator("[data-wait]")).to_contain_text("Window missed")
+    tab.clock.set_system_time(start)
+    tab.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(tab.locator("[data-wait]")).to_contain_text("Scheduled")
+    tab.clock.set_system_time(start + timedelta(minutes=2))
+    tab.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    expect(tab.locator("[data-wait]")).to_contain_text("Due now")
+    expect(tab.locator('[name="filter"]')).to_have_value("M001")
+    expect(tab.locator('[name="filter"]')).to_be_focused()
+    assert tab.request.get(base + "/api/state").json()["state"] == before
+    ctx.close()
+
+
+def full(browser, base, width, missed=False):
     context = browser.new_context(viewport={"width": width, "height": 850}, timezone_id="Australia/Sydney")
     page = context.new_page()
     page.set_default_timeout(4500)
@@ -80,12 +133,34 @@ def full(browser, base, width):
         control("confirm").check()
         save()
         page.reload()
+        if kind == "charge" and cycle == 1 and not missed:
+            reminders(browser, base, width, end)
         expect(page.locator("main")).to_contain_text("Window missed")
         click("Record reading")
         expect(control("v")).to_have_value("")
         expect(control("temp")).to_have_value("")
         expect(page.get_by_role("button", name="Restore unsaved fields")).to_have_count(0)
         expect(page.locator("#reviewPreview")).to_contain_text("Late")
+        if missed:
+            fill(at=at(end + 60) + ":01", v=7.6, temp=22)
+            control("confirm").check()
+            expect(page.locator("#reviewPreview")).to_contain_text("Late")
+            save()
+            page.reload()
+            click("Stock")
+            click("Open")
+            expect(page.locator("main")).to_contain_text("outside the agreed window")
+            expect(page.get_by_role("button", name="Log F6 start")).to_have_count(0)
+            click("Record recheck")
+            fill(resolution="Fictional review of delayed observation")
+            save()
+            expect(page.get_by_role("button", name="Record screen", exact=True)).to_be_visible()
+            state = page.request.get(base + "/api/state").json()["state"]
+            module, = state["modules"]
+            assert module["history"][-2]["action"] == "recheck"
+            assert module["history"][-2]["details"]["at"].endswith(":01.000Z")
+            assert not module["hold"] and not module["screen"] and not module["capacity"]
+            return
         fill(at=at(end + 29))
         expect(page.locator("#reviewPreview")).to_contain_text("Early")
         control("confirm").check()
@@ -116,6 +191,11 @@ def full(browser, base, width):
             save()
 
     phase("charge", 1, 1, 361, 6000)
+    if missed:
+        assert not errors, errors
+        context.close()
+        print(f"OK {width} px · one second late, hold after reload, recheck and fresh screen required")
+        return
     phase("discharge", 1, 410, 701, 4850)
     phase("charge", 2, 750, 1110, 6000)
     phase("discharge", 2, 1160, 1463, 5050)
@@ -160,4 +240,5 @@ def full(browser, base, width):
 
 
 if __name__ == "__main__":
+    run(lambda browser, base, width: full(browser, base, width, missed=True))
     run(full)
