@@ -275,6 +275,9 @@ test('batch link, reviewed vehicle map and suggestions preserve identity, locks 
   assert.deepEqual(new Set(order), new Set(ids))
   assert.deepEqual(state.jobs[0].plan.ids, ids)
   await post({ ...plan, ids: order })
+  const swapped = [...order]
+  ;[swapped[0], swapped[27]] = [swapped[27], swapped[0]]
+  await post({ action: 'actual', job, ids: swapped, source: 'Simulation', confirm: true }, 400)
   const actual = await post({ action: 'actual', job, ids: order, source: 'Simulation', confirm: true })
   assert.deepEqual(actual.packs[0].blockMap, map)
   assert.deepEqual(actual.jobs[0].actual.blockMap, map)

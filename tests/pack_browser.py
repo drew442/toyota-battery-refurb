@@ -7,6 +7,8 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 
+from qr_fixture import simulated_camera
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -31,6 +33,7 @@ def existing_pack(api, base):
              origin=str(slot), location="Training shelf")
         for slot in range(1, 22)
     ]
+    originals[0]["serial"] = "000TEST-QR-08"
     donors = [
         dict(label=label, serial="000SIM-" + label, source="Training lot", location="Spare shelf")
         for label in ("D08", "D21")
@@ -100,7 +103,21 @@ def repair(browser, base, width):
     click("Review order")
     labels = [module["label"] for module in initial["modules"][:21]]
     labels[7], labels[20] = "D08", "D21"
-    field("order", ", ".join(labels))
+    page.get_by_text("Replace modules in recorded slots", exact=True).click()
+    for slot, donor in ((8, 21), (21, 22)):
+        page.locator(f'[data-replace="{slot}"]').select_option(initial["modules"][donor]["id"])
+    click("Use these positions")
+    expect(page.locator('[name=order]')).to_have_value(", ".join(labels))
+    assert page.request.get(base + "/api/state").json()["state"]["packs"][0]["slots"] == pack["slots"]
+    page.check("#entry [name=confirm]")
+    page.get_by_text("Replace modules in recorded slots", exact=True).click()
+    page.locator('[data-replace="8"]').select_option(initial["modules"][22]["id"])
+    expect(page.locator("[name=order]")).to_have_value("")
+    expect(page.locator("[name=confirm]")).not_to_be_checked()
+    click("Use these positions")
+    expect(page.locator("#entry #error")).to_contain_text("distinct candidate")
+    page.locator('[data-replace="8"]').select_option(initial["modules"][21]["id"])
+    click("Use these positions")
     field("reason", "Fictional replacement from a matched group")
     field("lockedSlots", "8, 21")
     click("Suggest pairs")
@@ -114,7 +131,48 @@ def repair(browser, base, width):
     click("Record actual order")
     serials = [module["serial"] for module in initial["modules"][:21]]
     serials[7], serials[20] = "000SIM-D08", "000SIM-D21"
-    field("order", "\n".join(serials))
+    expect(page.locator('[name=order]')).to_have_value("")
+    wrong = serials.copy()
+    wrong[7], wrong[20] = wrong[20], wrong[7]
+    field("order", "\n".join(wrong))
+    click("Compare pairs")
+    expect(page.locator("#entry #error")).to_contain_text("physical slots 8, 21")
+    field("order", "")
+    page.get_by_text("Scan serials in physical order", exact=True).click()
+    scanner = page.locator('[name=slotSerial]')
+    scanner.fill("000UNKNOWN")
+    click("Add serial")
+    expect(page.locator("#scanResult")).to_contain_text("not linked")
+    for slot, serial in enumerate(serials, 1):
+        expect(page.locator("#scanSlot")).to_contain_text(f"Slot {slot} of 21")
+        if slot == 2:
+            scanner.fill(serials[0])
+            scanner.press("Enter")
+            expect(page.locator("#scanResult")).to_contain_text("Already entered in slot 1")
+        if slot == 9:
+            click("Close")
+            page.reload()
+            click("Pack")
+            click("Record actual order")
+            click("Restore unsaved fields")
+            page.get_by_text("Scan serials in physical order", exact=True).click()
+            expect(page.locator("#scanSlot")).to_contain_text("Slot 9 of 21")
+        if slot == 1:
+            simulated_camera(page)
+            page.evaluate("navigator.mediaDevices.getUserMedia = async () => mockStream()")
+            click("Scan QR")
+            expect(scanner).to_have_value(serial)
+            assert page.evaluate("mockTrack.readyState === 'ended'")
+            expect(page.locator("[name=slot1]")).to_have_value("")
+            click("Add serial")
+        else:
+            scanner.fill(serial)
+            scanner.press("Enter")
+        expect(page.locator("#scanResult")).to_contain_text(serial)
+        assert page.evaluate("document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth")
+    expect(page.locator("#scanSlot")).to_contain_text("All slots entered")
+    click("Compare pairs")
+    expect(page.locator("#preview article.tile")).to_have_count(10)
     field("removedLocation", "Training returns")
     field("source", "Fictional independent build check")
     page.check("#entry [name=confirm]")

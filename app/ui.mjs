@@ -5,6 +5,8 @@ import {
   dischargeTrend,
   screenKey,
   suggestOrder,
+  checkActualOrder,
+  physical,
   slotOrder,
   context,
   packById,
@@ -1265,6 +1267,7 @@ function draftKey(edit) {
   const x = byId(s, edit.id)
   const scope = {
     assign: packFocus,
+    actual: [j?.review?.at, j?.plan?.rev, j?.actual?.rev],
     end: x?.run?.start,
     release: x?.run?.start,
     recheck: x?.wait?.start,
@@ -1303,6 +1306,7 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   <form class="stack" id="entry">${fields}<div id="error" role="alert"></div>${action ? `<button class="primary">${esc(submit)}</button>` : ''}</form>`
   if (action) restoreDraft(editing)
   if (action === 'recheck') previewReview()
+  if (action === 'actual') showScanSlot($('#entry'))
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
   if (action === 'screen' && !modal.querySelector('[data-go=restoreDraft]'))
@@ -1809,8 +1813,10 @@ function form(a, id) {
       )
     case 'plan':
     case 'actual': {
-      const actual = a === 'actual',
-        ids = actual ? [] : j.plan?.ids || selected(s, j).map((x) => x.id)
+      const actual = a === 'actual'
+      const stock = selected(s, j)
+      const repair = !actual && physical(s, j).some(Boolean)
+      const ids = actual ? [] : j.plan?.ids || (stock.length === j.size ? stock.map((x) => x.id) : [])
       return show(
         actual ? 'Record actual order' : 'Propose an order',
         notice(
@@ -1824,6 +1830,20 @@ function form(a, id) {
             ? 'Re-enter physical labels independently from the build sheet. Any substitution needs review.'
             : 'Compare each pair. Use @ followed by the module ID for duplicate names.',
         ),
+        actual
+          ? details(
+              'Scan serials in physical order',
+              stack(
+                '<strong id="scanSlot"></strong>',
+                '<div id="scanResult" role="status"></div>',
+                '<div id="addSerial" class="stack">' +
+                  opt('slotSerial', 'Module serial') +
+                  qrPhoto('slotSerial') +
+                  btn('Add serial', 'addSerial') +
+                  '</div>',
+              ),
+            )
+          : '',
         actual
           ? details(
               'Enter actual slots individually',
@@ -1843,11 +1863,12 @@ function form(a, id) {
               ),
             )
           : '',
-        !actual && selected(s, j).length > j.size
+        repair ? repairChoices() : '',
+        !actual && stock.length > j.size
           ? details(
               'Choose ' + j.size + ' candidates',
               stack(
-                ...selected(s, j).map(
+                ...stock.map(
                   (v) =>
                     '<label class="tick"><input type="checkbox" name="candidateId" value="' +
                     esc(v.id) +
@@ -1870,7 +1891,7 @@ function form(a, id) {
                 ),
                 btn('Use selected candidates', 'useSelection'),
               ),
-              !j.plan,
+              !j.plan && !repair,
             )
           : '',
         area(
@@ -1971,9 +1992,79 @@ function searchRecords(q = '') {
     ) || ''
   if (!matches.length) $('#matches').textContent = 'No matching modules.'
 }
+function repairChoices() {
+  const slots = physical(s, j)
+  const candidates = selected(s, j)
+  const spares = candidates.filter((x) => !slots.includes(x.id))
+  const option = (x) =>
+    '<option value="' + esc(x.id) + '">' + esc(x.label + ' · ' + (x.serial || x.id)) + '</option>'
+  return details(
+    'Replace modules in recorded slots',
+    stack(
+      ...slots.map((id, i) => {
+        const current = candidates.find((x) => x.id === id)
+        const label = byId(s, id)?.label || 'Empty'
+        return (
+          '<label>Slot ' +
+          (i + 1) +
+          ' · ' +
+          mappedBlock(i + 1, j.review.blockMap) +
+          '<select data-replace="' +
+          (i + 1) +
+          '">' +
+          (current ? option(current) : '<option value="">' + esc(label) + ' · choose replacement</option>') +
+          spares.map(option).join('') +
+          '</select></label>'
+        )
+      }),
+      btn('Use these positions', 'useRepair'),
+    ),
+  )
+}
+function nextActualSlot(form) {
+  return Array.from({ length: j.size }, (_, i) => i + 1).find((i) => !form.elements['slot' + i].value.trim())
+}
+function showScanSlot(form) {
+  const slot = nextActualSlot(form)
+  $('#scanSlot').textContent = slot
+    ? 'Slot ' + slot + ' of ' + j.size + ' · ' + mappedBlock(slot, j.review.blockMap)
+    : 'All slots entered'
+  $('#addSerial').hidden = !slot && !form.elements.slotSerial.value
+}
+function addSerial(form) {
+  const slot = nextActualSlot(form)
+  const input = form.elements.slotSerial
+  const serial = input.value.trim()
+  const feedback = $('#scanResult')
+  try {
+    if (!slot || form.elements.order.value.trim()) throw Error('Use either serial entry or a pasted list.')
+    const x = members(s, j).find((x) => serial && x.serial?.toLowerCase() === serial.toLowerCase())
+    if (!x) throw Error('Serial not linked to this job.')
+    if (resolveModule(serial, true) !== x.id) throw Error('Check the serial.')
+    for (let i = 1; i <= j.size; i++) {
+      const value = form.elements['slot' + i].value.trim()
+      if (value && resolveModule(value, true) === x.id) throw Error('Already entered in slot ' + i + '.')
+    }
+    stopCamera()
+    input.value = ''
+    const target = form.elements['slot' + slot]
+    target.value = serial
+    target.dispatchEvent(new Event('input', { bubbles: true }))
+    feedback.textContent = 'Slot ' + slot + ' · ' + x.label + ' · ' + serial
+    feedback.className = 'muted'
+    if (!input.closest('[hidden]')) input.focus()
+  } catch (error) {
+    feedback.className = 'notice bad'
+    feedback.textContent = error.message
+    input.select()
+  }
+}
 function orderIds(data, actual) {
+  if (actual && data.slotSerial.trim()) throw Error('Add or clear the pending serial before continuing.')
   const slots = actual ? Array.from({ length: j.size }, (_, i) => data['slot' + (i + 1)].trim()) : []
   if (slots.some(Boolean)) {
+    if (slots.some((slot) => !slot) && !data.order.trim())
+      throw Error('Complete slot ' + (slots.indexOf('') + 1) + ' before continuing.')
     if (data.order.trim() || slots.some((slot) => !slot))
       throw Error('Fill all ' + j.size + ' individual slots or use the pasted order field.')
     return slots.map((slot) => resolveModule(slot, true))
@@ -2107,6 +2198,10 @@ document.addEventListener('click', async (e) => {
         return
       }
       if (editing.action === 'recheck') previewReview()
+      if (editing.action === 'actual') {
+        showScanSlot(form)
+        if (form.elements.slotSerial.value) form.elements.slotSerial.closest('details').open = true
+      }
       if (editing.action === 'place') {
         $('#entry [name=packId]').dispatchEvent(new Event('change', { bubbles: true }))
         const slot = $('#entry [name=slot]')
@@ -2193,6 +2288,19 @@ document.addEventListener('click', async (e) => {
       for (const box of button.form.querySelectorAll('[name=stockId]')) box.checked = a === 'selectStock'
       return
     }
+    if (a === 'addSerial') return addSerial(button.form)
+    if (a === 'useRepair') {
+      $('#error').textContent = ''
+      const ids = [...button.form.querySelectorAll('[data-replace]')].map((el) => el.value)
+      if (ids.some((id) => !id) || new Set(ids).size !== j.size)
+        throw Error('Choose a distinct candidate for every slot.')
+      const order = button.form.elements.order
+      order.value = nameList(ids)
+      order.dispatchEvent(new Event('input', { bubbles: true }))
+      button.closest('details').open = false
+      order.focus()
+      return
+    }
     if (a === 'useSelection') {
       const ids = new FormData($('#entry')).getAll('candidateId')
       if (ids.length !== j.size) throw Error('Select exactly ' + j.size + ' candidates.')
@@ -2231,6 +2339,8 @@ document.addEventListener('click', async (e) => {
       const ids = orderIds(Object.fromEntries(new FormData($('#entry'))), editing.action === 'actual')
       if (ids.length !== j.size || new Set(ids).size !== j.size)
         throw Error('Enter ' + j.size + ' unique labels.')
+      if (editing.action === 'actual') checkActualOrder(j, ids)
+      $('#error').textContent = ''
       $('#preview').innerHTML = mapView({ ids, blockMap: j.review?.blockMap, rev: 'preview', at: new Date() })
       return
     }
@@ -2312,13 +2422,26 @@ document.addEventListener('input', (e) => {
     for (const card of document.querySelectorAll('[data-match]'))
       card.hidden = !card.dataset.match.includes(field.value.trim().toLowerCase())
   if (field.name === 'lookup') searchRecords(field.value)
+  if (field.matches('[data-replace], [name=candidateId]')) {
+    const order = field.form.elements.order
+    order.value = ''
+    order.dispatchEvent(new Event('input', { bubbles: true }))
+  }
   if (field.name === 'condition') {
     const concern = field.value === 'concern'
     $('#readings').hidden = concern
     field.form.elements.notes.required = concern
     field.form.querySelector('[data-next]')?.toggleAttribute('hidden', concern)
   }
-  if ($('#preview') && (field.name === 'order' || /^slot\d+$/.test(field.name))) {
+  if (
+    $('#preview') &&
+    (field.name === 'order' || field.name === 'slotSerial' || /^slot\d+$/.test(field.name))
+  ) {
+    if (editing.action === 'actual') {
+      showScanSlot(field.form)
+      $('#scanResult').textContent = ''
+    }
+    $('#entry #error').textContent = ''
     $('#preview').innerHTML = ''
     $('#entry [name=confirm]').checked = false
   }
@@ -2332,6 +2455,12 @@ document.addEventListener('input', (event) => {
   sessionStorage.setItem(draftKey(editing), JSON.stringify(Object.fromEntries(new FormData($('#entry')))))
 })
 
+document.addEventListener('keydown', (event) => {
+  if (event.target.name === 'slotSerial' && event.key === 'Enter') {
+    event.preventDefault()
+    if (!saving) addSerial(event.target.form)
+  }
+})
 let saving = false
 document.addEventListener('submit', async (e) => {
   e.preventDefault()
@@ -2390,6 +2519,7 @@ document.addEventListener('submit', async (e) => {
     }
     if (['plan', 'actual'].includes(edit.action)) {
       command.ids = orderIds(data, edit.action === 'actual')
+      delete command.slotSerial
       delete command.candidateId
       for (const name of Object.keys(command)) if (/^slot\d+$/.test(name)) delete command[name]
     }

@@ -439,6 +439,15 @@ function checkIdentity(s, j, label, serial, skip) {
 function record(m, action, now, d, j) {
   m.history.push({ action, time: now, job: j.id, label: m.label, details: structuredClone(d) })
 }
+export function checkActualOrder(j, ids) {
+  if (j.start === 'built') return
+  must(j.plan && !j.plan.stale, 'Review the proposed order first.')
+  const changed = ids.flatMap((id, i) => (id === j.plan.ids[i] ? [] : [i + 1]))
+  must(
+    !changed.length,
+    'Check physical slots ' + changed.join(', ') + '. Review the plan if the build differs.',
+  )
+}
 function scope(s, j, ids) {
   must(
     Array.isArray(ids) && ids.length === j.size && new Set(ids).size === j.size,
@@ -724,10 +733,7 @@ export function apply(s, p, now) {
       )
       must(p.confirm === true, 'Confirm the actual physical order.')
       if (j.start !== 'built') {
-        must(
-          j.plan && !j.plan.stale && JSON.stringify(j.plan.ids) === JSON.stringify(p.ids),
-          'Review a plan matching the actual order.',
-        )
+        checkActualOrder(j, p.ids)
         eligible(s, j, items)
       }
       must(!j.hold && j.review, 'Document applicable service review first.')
