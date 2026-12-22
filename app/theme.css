@@ -945,3 +945,11 @@ header a {
     padding: 0.5rem;
   }
 }
+
+#preview {
+  scroll-margin-top: 7rem;
+}
+#checkProgress {
+  align-self: center;
+  font-weight: 600;
+}

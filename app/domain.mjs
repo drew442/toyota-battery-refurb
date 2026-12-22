@@ -252,6 +252,17 @@ export const selected = (s, j) =>
       (!isFitted(s, m) || fittedIn(s, m.id).id === j.packId),
   )
 export const forMap = (s, j) => j.actual?.ids.map((id) => byId(s, id)) ?? []
+export function fittedIssue(s, j) {
+  if (!j.actual || j.actual.stale) return null
+  const items = forMap(s, j)
+  const index = items.findIndex(
+    (m) => m.hold || m.run || m.wait || ['reject', 'retest', 'spare'].includes(m.grade),
+  )
+  if (index < 0) return null
+  const item = items[index]
+  const reason = item.hold?.reason || (item.run || item.wait ? advice(item, j) : item.grade)
+  return { id: item.id, label: 'Slot ' + (index + 1) + ' · ' + item.label + ' · ' + item.id, reason }
+}
 export const dueAt = (iso, h) => new Date(Date.parse(iso) + Math.round(3600000 * h)).toISOString()
 const activeProtocol = (m) => m.protocol && !m.protocol.complete
 
@@ -912,12 +923,8 @@ export function apply(s, p, now) {
             (j.plan && !j.plan.stale && JSON.stringify(j.plan.ids) === JSON.stringify(j.actual.ids))),
         'Confirm the current as-built layout and resolve holds first.',
       )
-      must(
-        forMap(s, j).every(
-          (m) => !m.hold && !m.run && !m.wait && !['reject', 'retest', 'spare'].includes(m.grade),
-        ),
-        'Review the affected fitted module.',
-      )
+      const issue = fittedIssue(s, j)
+      if (issue) throw Error(issue.label + ' · ' + issue.reason + '. Review the affected fitted module.')
       if (j.start !== 'built') eligible(s, j, forMap(s, j))
       if (j.start === 'built') text(p.build, 'Prior build evidence and limitations', 1000)
       for (const key in checks) must(p[key] === true, 'Missing check · ' + checks[key])

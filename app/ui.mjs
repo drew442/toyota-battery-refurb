@@ -15,6 +15,7 @@ import {
   context,
   packById,
   fittedIn,
+  fittedIssue,
   isBench,
   packSizes,
   linked,
@@ -652,6 +653,7 @@ function today() {
   const first =
     pending.find((x) => isLoose(s, x) && !x.screen) || pending.find((x) => isLoose(s, x)) || pending[0]
   const action = first && quickAction(first)
+  const issue = fittedIssue(s, j)
   const next =
     j.start === 'fault' && !j.diagnostic
       ? [
@@ -711,67 +713,69 @@ function today() {
                         'Vehicle record',
                         'vehicle',
                       ]
-                    : j.actual && !j.actual.stale
-                      ? [
-                          'Review the assembled pack',
-                          'Check the physical slots against the build record.',
-                          'Pre-install checks',
-                          'checks',
-                        ]
-                      : built
+                    : issue
+                      ? [issue.label, issue.reason, 'Review module', 'module', issue.id]
+                      : j.actual && !j.actual.stale
                         ? [
-                            'Reconcile the build sheet',
-                            'Enter all ' + j.size + ' labels in slot order.',
-                            'Open pack',
-                            'pack',
+                            'Review the assembled pack',
+                            'Check the physical slots against the build record.',
+                            'Pre-install checks',
+                            'checks',
                           ]
-                        : j.plan && !j.plan.stale
+                        : built
                           ? [
-                              'Reconcile the physical build',
-                              'Record the actual labels in slot order.',
-                              'Open plan',
+                              'Reconcile the build sheet',
+                              'Enter all ' + j.size + ' labels in slot order.',
+                              'Open pack',
                               'pack',
                             ]
-                          : largest >= j.size
-                            ? !j.review?.direction
-                              ? [
-                                  'Confirm the pack layout',
-                                  'Record the verified block 1 reference before ordering candidates.',
-                                  'Record review',
-                                  'review',
-                                ]
-                              : [
-                                  'Compare ' + j.size + ' candidates',
-                                  'Check missing evidence and differences before saving an order.',
-                                  'Review pack',
-                                  'pack',
-                                ]
-                            : differences.length && stock.length >= j.size
-                              ? [
-                                  'Review comparison groups',
-                                  largest +
-                                    ' match · ' +
-                                    (j.size - largest) +
-                                    ' short. Different ' +
-                                    differences.join(', ') +
-                                    '.',
-                                  'Review groups',
-                                  'pack',
-                                ]
-                              : first
+                          : j.plan && !j.plan.stale
+                            ? [
+                                'Reconcile the physical build',
+                                'Record the actual labels in slot order.',
+                                'Open plan',
+                                'pack',
+                              ]
+                            : largest >= j.size
+                              ? !j.review?.direction
                                 ? [
-                                    'Next · ' + first.label,
-                                    first.location + ' · ' + advice(first, j, s),
-                                    ...(action || ['Open module', 'module']),
-                                    first.id,
+                                    'Confirm the pack layout',
+                                    'Record the verified block 1 reference before ordering candidates.',
+                                    'Record review',
+                                    'review',
                                   ]
                                 : [
-                                    'Review the shortfall',
-                                    Math.max(j.size - largest, 0) +
-                                      ' more candidates needed. Review pending work or add donors.',
-                                    'View modules',
-                                    'inventory',
+                                    'Compare ' + j.size + ' candidates',
+                                    'Check missing evidence and differences before saving an order.',
+                                    'Review pack',
+                                    'pack',
                                   ]
+                              : differences.length && stock.length >= j.size
+                                ? [
+                                    'Review comparison groups',
+                                    largest +
+                                      ' match · ' +
+                                      (j.size - largest) +
+                                      ' short. Different ' +
+                                      differences.join(', ') +
+                                      '.',
+                                    'Review groups',
+                                    'pack',
+                                  ]
+                                : first
+                                  ? [
+                                      'Next · ' + first.label,
+                                      first.location + ' · ' + advice(first, j, s),
+                                      ...(action || ['Open module', 'module']),
+                                      first.id,
+                                    ]
+                                  : [
+                                      'Review the shortfall',
+                                      Math.max(j.size - largest, 0) +
+                                        ' more candidates needed. Review pending work or add donors.',
+                                      'View modules',
+                                      'inventory',
+                                    ]
   return stack(
     `<div class="stats">${[
       [ms.length, 'In this job'],
@@ -1272,7 +1276,16 @@ function layoutChanges(map) {
 function mappedBlock(slot, map) {
   return blockName(slotOrder(j.size, map).indexOf(slot), j.size)
 }
+function mapMember(x, slot, preview) {
+  const name = preview ? '<strong>' + esc(x.label) + '</strong>' : openM(x)
+  return row(
+    name,
+    muted(['Slot ' + slot, x.id, x.serial || 'No serial'].join(' · ')),
+    x.hold ? pill('Hold', 'bad') : '',
+  )
+}
 function mapView(map) {
+  const preview = map.rev === 'preview' || map.rev === 'suggestion'
   const order = slotOrder(j.size, map.blockMap)
   return stack(
     muted(
@@ -1290,10 +1303,10 @@ function mapView(map) {
       const slots = order.slice(i * 2, i * 2 + 2)
       const [a, b] = slots.map((slot) => byId(s, map.ids[slot - 1])),
         r = b && pair(a, b)
-      if (!b) return card(k('Unpaired · slot ' + slots[0]), openM(a), muted(a.id))
+      if (!b) return card(k('Unpaired · slot ' + slots[0]), mapMember(a, slots[0], preview))
       return `<article class="tile">${k('Block ' + (i + 1) + ' · slots ' + slots.join(' / '))}
-      ${row(openM(a), openM(b), a.hold || b.hold ? pill('Hold', 'bad') : '')}
-      ${muted(a.id + ' / ' + b.id)}
+      ${mapMember(a, slots[0], preview)}
+      ${mapMember(b, slots[1], preview)}
       ${muted('Limiting mAh ' + (r.weak ?? '—') + ' · gap ' + (r.gap ?? '—'))}
       ${muted('Sum mΩ ' + (r.ir ?? '—') + ' · ΔmV ' + (r.spread ?? '—') + ' · sag mV ' + (r.sag ?? '—'))}</article>`
     }).join('')}</div>`,
@@ -1398,6 +1411,7 @@ function pack() {
   )
 }
 function quality() {
+  const issue = fittedIssue(s, j)
   return stack(
     h('Verification record'),
     !j.review
@@ -1417,11 +1431,13 @@ function quality() {
             j.hold?.reason || j.actual?.stale || 'Confirm the actual slot order first.',
             btn('Review pack', 'pack'),
           )
-        : task(
-            'Pre-install evidence',
-            'Actual order, assembly, cooling, sense and pack insulation records.',
-            primary('Record checks', 'qa'),
-          ),
+        : issue
+          ? task(issue.label, issue.reason, primary('Review module', 'module', issue.id), 'bad')
+          : task(
+              'Pre-install evidence · revision ' + j.actual.rev,
+              j.actual.source + ' · ' + j.actual.direction,
+              primary('Record checks', 'qa'),
+            ),
     vehicleEvidence(),
     row(btn('Record vehicle result or fault', 'vehicle'), btn('Print report', 'report')),
     deviceNotes(),
@@ -1465,9 +1481,12 @@ function records() {
 let editing
 function draftKey(edit) {
   const x = byId(s, edit.id)
+  const layout = [j?.review?.at, j?.plan?.rev, j?.actual?.rev, j?.actual?.stale, j?.packId && physical(s, j)]
   const scope = {
     assign: packFocus,
-    actual: [j?.review?.at, j?.plan?.rev, j?.actual?.rev],
+    actual: layout,
+    qa: layout,
+    vehicle: [layout, j?.qa?.at],
     end: x?.run?.start,
     release: x?.run?.start,
     recheck: x?.wait?.start,
@@ -1518,7 +1537,7 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
     }[action]
     if (hint) $('#entry').insertAdjacentHTML('afterbegin', notice(hint, 'warn'))
   }
-  if (['screen', 'decision', 'add', 'recheck'].includes(action)) {
+  if (['screen', 'decision', 'add', 'recheck', 'qa'].includes(action)) {
     const entry = $('#entry')
     entry.classList.add('quickEntry')
     const bar = document.createElement('div')
@@ -1532,6 +1551,10 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
     const next = entry.querySelector('[data-next],[data-decide]')
     if (next) bar.append(next)
     entry.append(bar)
+    if (action === 'qa') {
+      bar.insertAdjacentHTML('afterbegin', '<span role="status" id="checkProgress"></span>')
+      checkProgress()
+    }
     if (action === 'recheck') entry.elements.v.enterKeyHint = 'next'
     if (action === 'screen') {
       for (const name of ['v', 'ir', 'temp']) entry.elements[name].enterKeyHint = 'next'
@@ -1546,6 +1569,10 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   const focus = { screen: 'condition', decision: 'grade', recheck: 'v' }[action]
   if (focus && !modal.querySelector('[data-go=restoreDraft]'))
     $('#entry').elements[focus].focus({ preventScroll: true })
+}
+function checkProgress() {
+  const count = Object.keys(checks).filter((key) => $('#entry').elements[key].checked).length
+  $('#checkProgress').textContent = count + ' / ' + Object.keys(checks).length + ' checks'
 }
 function nextLabel() {
   const taken = new Set(s.modules.map((x) => x.label.toLowerCase()))
@@ -2153,9 +2180,10 @@ function form(a, id, screenGroup = '') {
     }
     case 'qa':
       return show(
-        'Pre-install record',
-
+        'Pack checks · revision ' + j.actual.rev,
+        muted(j.name + ' · ' + j.actual.source + ' · ' + j.actual.direction),
         ref,
+        j.review?.ref ? btn('Use review reference · ' + j.review.ref, 'useReviewRef', 'text') : '',
         reviewer,
         j.start === 'built' ? area('build', 'Build evidence, prior module checks and any unknowns') : '',
         ...Object.entries(checks).map(([key, t]) => tick(key, t)),
@@ -2333,26 +2361,32 @@ function addSerial(form) {
 function orderIds(data, actual) {
   if (actual && data.slotSerial.trim()) throw Error('Add or clear the pending serial before continuing.')
   const slots = actual ? Array.from({ length: j.size }, (_, i) => data['slot' + (i + 1)].trim()) : []
+  const pasted = data.order.trim()
   if (slots.some(Boolean)) {
-    if (slots.some((slot) => !slot) && !data.order.trim())
+    if (slots.some((slot) => !slot) && !pasted)
       throw Error('Complete slot ' + (slots.indexOf('') + 1) + ' before continuing.')
-    if (data.order.trim() || slots.some((slot) => !slot))
-      throw Error('Fill all ' + j.size + ' individual slots or use the pasted order field.')
-    return slots.map((slot) => resolveModule(slot, true))
+    if (pasted) throw Error('Fill all ' + j.size + ' individual slots or use the pasted order field.')
   }
-  return data.order
-    .split(/[,\n]/)
-    .map((v) => v.trim())
-    .filter(Boolean)
-    .map((v) => resolveModule(v, actual))
+  const values = pasted ? pasted.split(/,\s*\n|[,\n]/).map((v) => v.trim()) : slots
+  const positions = new Map()
+  return values.map((value, index) => {
+    const slot = index + 1
+    if (!value) throw Error('Missing identity in slot ' + slot + '.')
+    const id = resolveModule(value, actual, slot)
+    if (positions.has(id))
+      throw Error('Same module in slots ' + positions.get(id) + ' and ' + slot + ' · ' + value)
+    positions.set(id, slot)
+    return id
+  })
 }
-function resolveModule(value, serials) {
+function resolveModule(value, serials, slot) {
   const available = members(s, j)
   const v = value.toLowerCase()
   const matches = available.filter(
     (m) => '@' + m.id === v || m.label.toLowerCase() === v || (serials && m.serial?.toLowerCase() === v),
   )
-  if (matches.length !== 1) throw Error('Unknown or ambiguous module · ' + value)
+  if (matches.length !== 1)
+    throw Error((slot ? 'Slot ' + slot + ' · ' : '') + 'Unknown or ambiguous module · ' + value)
   return matches[0].id
 }
 function vehicleEvidence() {
@@ -2463,6 +2497,13 @@ document.addEventListener('click', async (e) => {
       $('#newjob [name=fault]').dispatchEvent(new Event('input', { bubbles: true }))
       return
     }
+    if (a === 'useReviewRef') {
+      const ref = button.form.elements.ref
+      ref.value = j.review.ref
+      ref.dispatchEvent(new Event('input', { bubbles: true }))
+      ref.focus()
+      return
+    }
     if (a === 'observedNow') {
       const at = button.form.elements.at
       at.value = localTime(23)
@@ -2500,6 +2541,7 @@ document.addEventListener('click', async (e) => {
         toast('Check the pack and job details before saving.')
         return
       }
+      if (editing.action === 'qa') checkProgress()
       if (editing.action === 'recheck') previewReview()
       if (editing.action === 'actual') {
         showScanSlot(form)
@@ -2671,6 +2713,7 @@ document.addEventListener('click', async (e) => {
         )
       $('#error').textContent = ''
       $('#preview').innerHTML = mapView({ ids, blockMap: j.review?.blockMap, rev: 'preview', at: new Date() })
+      $('#preview').scrollIntoView({ block: 'start' })
       return
     }
     if (['backup', 'csv', 'export', 'audit'].includes(a)) {
@@ -2742,6 +2785,7 @@ document.addEventListener('change', async (e) => {
 })
 document.addEventListener('input', (e) => {
   const field = e.target
+  if (field.form?.id === 'entry' && editing?.action === 'qa' && field.type === 'checkbox') checkProgress()
   if (field.name === 'at' && editing?.action === 'recheck') {
     field.form.elements.confirm.checked = false
     previewReview()

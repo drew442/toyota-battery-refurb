@@ -61,7 +61,7 @@ async function workshop(t) {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   let version = 0
-  const post = async (command, status = 200) => {
+  const post = async (command, status = 200, error) => {
     const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Workshop': '1' },
@@ -69,6 +69,7 @@ async function workshop(t) {
     })
     const result = await response.json()
     assert.equal(response.status, status, result.error || command.action)
+    if (error) assert.match(result.error, error)
     if (response.ok) version = result.state.version
     return result.state
   }
@@ -192,6 +193,29 @@ test('abandoning a sequence retains phase history and removes its provisional ca
   assert.equal(result.modules[0].capacity, null)
   assert.equal(result.modules[0].protocol, null)
   assert.equal(result.modules[0].history.find((e) => e.action === 'end').details.mah, 5000)
+})
+
+test('a recorded build can document a held module but cannot verify it', async (t) => {
+  const post = await workshop(t)
+  const job = 'j1'
+  await post({ action: 'job', name: 'Training pack', start: 'built', size: 20, path: 'fast' })
+  await post({
+    action: 'add',
+    job,
+    rows: Array.from({ length: 20 }, (_, i) => ({
+      label: 'Training ' + (i + 1),
+      location: 'Training sheet',
+      source: 'Fixture',
+      concern: i === 6 ? 'Test hold' : '',
+    })),
+  })
+  await post({ action: 'review', job, direction: 'Training' })
+  const ids = Array.from({ length: 20 }, (_, i) => 'm' + (i + 2))
+  await post({ action: 'actual', job, ids, source: 'Synthetic sheet', confirm: true })
+  await post({ action: 'qa', job }, 400, /Slot 7 · Training 7 · m8 · Test hold/)
+  const result = await post({ action: 'vehicle', job, fault: 'Training fault', conditions: 'Simulation' })
+  assert.equal(result.jobs[0].qa, null)
+  assert.equal(result.jobs[0].hold.reason, 'Training fault')
 })
 
 test('first 21-slot build review preserves prior physical positions and unpaired change', async (t) => {
