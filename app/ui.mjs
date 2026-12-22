@@ -6,6 +6,9 @@ import {
   screenKey,
   suggestOrder,
   checkActualOrder,
+  checkComparison,
+  comparisonGroups,
+  screenComparison,
   physical,
   faultPositions,
   slotOrder,
@@ -556,6 +559,7 @@ function benchNext() {
   )
 }
 function mark(m) {
+  if (m.grade === 'candidate' && !m.hold && j && gaps(m, j).length) return pill('Evidence missing', 'warn')
   return pill(
     m.hold ? 'Hold' : m.grade,
     m.hold || m.grade === 'reject' ? 'bad' : m.grade === 'candidate' ? 'ok' : '',
@@ -566,10 +570,16 @@ function today() {
   if (isBench(j)) return benchNext()
   const ms = members(s, j),
     stock = selected(s, j),
+    { largest, differences } = comparisonGroups(stock, j),
     built = j.start === 'built'
   const due = ms.filter((x) => x.wait && !x.hold).sort((a, b) => a.wait.due.localeCompare(b.wait.due))
   const pending = ms.filter(
-    (x) => !built && !x.hold && !x.run && !x.wait && ['pending', 'retest'].includes(x.grade),
+    (x) =>
+      !built &&
+      !x.hold &&
+      !x.run &&
+      !x.wait &&
+      (['pending', 'retest'].includes(x.grade) || (x.grade === 'candidate' && gaps(x, j).length)),
   )
   const holds = ms.filter((x) => x.hold)
   const first =
@@ -659,7 +669,7 @@ function today() {
                               'Open plan',
                               'pack',
                             ]
-                          : stock.length >= j.size
+                          : largest >= j.size
                             ? !j.review?.direction
                               ? [
                                   'Confirm the pack layout',
@@ -673,27 +683,39 @@ function today() {
                                   'Review pack',
                                   'pack',
                                 ]
-                            : first
+                            : differences.length && stock.length >= j.size
                               ? [
-                                  'Next · ' + first.label,
-                                  first.location + ' · ' + advice(first, j, s),
-                                  'Open module',
-                                  'module',
-                                  first.id,
+                                  'Review comparison groups',
+                                  largest +
+                                    ' match · ' +
+                                    (j.size - largest) +
+                                    ' short. Different ' +
+                                    differences.join(', ') +
+                                    '.',
+                                  'Review groups',
+                                  'pack',
                                 ]
-                              : [
-                                  'Review the shortfall',
-                                  Math.max(j.size - stock.length, 0) +
-                                    ' more candidates needed. Review pending work or add donors.',
-                                  'View modules',
-                                  'inventory',
-                                ]
+                              : first
+                                ? [
+                                    'Next · ' + first.label,
+                                    first.location + ' · ' + advice(first, j, s),
+                                    'Open module',
+                                    'module',
+                                    first.id,
+                                  ]
+                                : [
+                                    'Review the shortfall',
+                                    Math.max(j.size - largest, 0) +
+                                      ' more candidates needed. Review pending work or add donors.',
+                                    'View modules',
+                                    'inventory',
+                                  ]
   return stack(
     `<div class="stats">${[
       [ms.length, 'In this job'],
       [
-        built ? (j.actual ? j.size + ' / ' + j.size : '—') : stock.length + ' / ' + j.size,
-        built ? 'Mapped' : 'Selected',
+        built ? (j.actual ? j.size + ' / ' + j.size : '—') : largest + ' / ' + j.size,
+        built ? 'Mapped' : 'Largest matching group',
       ],
       [inUse(s).length + ' / 8', 'F6 in use'],
       [holds.length, 'Holds'],
@@ -714,7 +736,7 @@ function today() {
       ? notice('Layout needs review · ' + (j.actual?.stale || j.plan.stale), 'bad')
       : '',
     `<div class="grid">${stack(
-      `<div class="hero">${k('Next action')}<h2 class="big">${esc(next[0])}</h2><p>${esc(next[1])}</p>${row(btn(next[2], next[3], '', next[4]), !built && !j.hold && (j.start !== 'fault' || j.review) && stock.length < j.size ? stockLink() : '')}</div>`,
+      `<div class="hero">${k('Next action')}<h2 class="big">${esc(next[0])}</h2><p>${esc(next[1])}</p>${row(btn(next[2], next[3], '', next[4]), !built && !j.hold && (j.start !== 'fault' || j.review) && largest < j.size ? stockLink() : '')}</div>`,
       j.hold ? vehicleEvidence() : '',
       originalBlocks(),
       ...holds.map((x) =>
@@ -805,23 +827,15 @@ function stockLink() {
 }
 function inventory() {
   const ms = members(s, j)
-  const readings = ms.filter((x) => x.screen && !x.hold)
   const peer = (x) => {
     if (!x.screen) return 'No current screen'
-    const same = readings
-      .filter((v) => screenKey(v.screen) === screenKey(x.screen))
-      .map((v) => v.screen.ir)
-      .sort((a, b) => a - b)
-    const i = Math.floor(same.length / 2),
-      median = same.length % 2 ? same[i] : (same[i - 1] + same[i]) / 2
+    const match = screenComparison(ms, x)
     return (
       x.screen.v +
       ' V · ' +
       x.screen.ir +
       ' mΩ' +
-      (same.length >= 2
-        ? ' · ' + (x.screen.ir - median).toFixed(3) + ' mΩ vs median (' + same.length + ')'
-        : '')
+      (match ? ' · ' + match.deltaMilliOhms.toFixed(3) + ' mΩ vs median (' + match.count + ')' : '')
     )
   }
   return stack(
@@ -1030,7 +1044,7 @@ function moduleView() {
                   ? m.screen
                     ? 'Screen recorded'
                     : 'No screen yet'
-                  : m.grade),
+                  : gradeText(m)),
           [
             m.screen ? m.screen.v + ' V · ' + m.screen.ir + ' mΩ' : 'No current reading',
             decisionReason(m),
@@ -1221,8 +1235,54 @@ function mapView(map) {
     }).join('')}</div>`,
   )
 }
+function groupDescription(group, differences) {
+  const values = [group.fields['AC group']]
+  for (const key of differences) {
+    if (key === 'AC group') continue
+    const value = group.fields[key]
+    if (key === 'AC method')
+      values.push(
+        value
+          ? [value.instrument, value.frequencyHz + ' Hz', value.method, value.reference].join(' · ')
+          : 'RC3563',
+      )
+    else
+      values.push(key + ' · ' + value + (key === 'Load current' ? ' A' : key === 'Load duration' ? ' s' : ''))
+  }
+  return values.join(' · ')
+}
+function candidateGroups(groups, differences) {
+  return stack(
+    differences.length
+      ? notice('Different ' + differences.join(', ') + '. Compare one group at a time.', 'warn')
+      : '',
+    ...groups.map((group) =>
+      details(
+        group.items.length + ' · ' + groupDescription(group, differences),
+        stack(
+          ...group.items.map((x) =>
+            task(
+              x.label + ' · ' + (x.serial || x.id),
+              [
+                x.screen.v + ' V',
+                x.screen.ir + ' mΩ',
+                x.capacity && x.capacity.mah + ' mAh',
+                decisionReason(x),
+                unknowns(x).length && 'Unknown · ' + unknowns(x).join(', '),
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              openM(x),
+            ),
+          ),
+        ),
+      ),
+    ),
+  )
+}
 function pack() {
   const stock = selected(s, j),
+    { groups, largest, differences } = comparisonGroups(stock, j),
     built = j.start === 'built'
   return stack(
     h(built ? 'Assembled pack' : 'Pack planning'),
@@ -1239,8 +1299,10 @@ function pack() {
     !built
       ? row(
           pill(stock.length + ' candidates'),
-          pill(Math.max(0, j.size - stock.length) + ' short', stock.length < j.size ? 'warn' : 'ok'),
-          j.review?.direction && stock.length >= j.size && !j.hold
+          differences.length ? pill(largest + ' in largest group') : '',
+          pill(Math.max(0, j.size - largest) + ' short', largest < j.size ? 'warn' : 'ok'),
+          largest < j.size && !j.hold ? stockLink() : '',
+          j.review?.direction && largest >= j.size && !j.hold
             ? btn('Review order', 'plan', !j.plan || j.plan.stale ? 'primary' : '')
             : btn('View modules', 'inventory'),
         )
@@ -1256,25 +1318,7 @@ function pack() {
     ),
     j.actual ? stack(h('As built'), mapView(j.actual)) : '',
     j.plan ? stack(h('Proposed order'), mapView(j.plan)) : '',
-    !built && stock.length
-      ? details(
-          'Candidates and unknowns',
-          stack(
-            ...stock.map((x) =>
-              task(
-                x.label,
-                (x.screen?.ir ?? '—') +
-                  ' mΩ · ' +
-                  (x.capacity?.mah ?? '—') +
-                  ' mAh · ' +
-                  (unknowns(x).join(', ') || 'No omitted categories'),
-                openM(x),
-              ),
-            ),
-          ),
-          true,
-        )
-      : '',
+    !built && stock.length ? candidateGroups(groups, differences) : '',
     details(
       'Recorded layout revisions',
       stack(
@@ -1409,6 +1453,7 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
     if (hint) $('#entry').insertAdjacentHTML('afterbegin', notice(hint, 'warn'))
   }
   if (action) restoreDraft(editing)
+  if (action === 'plan') updateSelection()
   if (action === 'recheck') previewReview()
   if (action === 'actual') showScanSlot($('#entry'))
   if (!modal.open) modal.showModal()
@@ -1724,7 +1769,9 @@ function form(a, id) {
           'Current evidence · ' +
             (x.screen ? x.screen.v + ' V / ' + x.screen.ir + ' mΩ' : 'No current screen') +
             ' · ' +
-            (x.capacity ? x.capacity.mah + ' mAh discharge' : 'Capacity unknown'),
+            (x.capacity ? x.capacity.mah + ' mAh discharge' : 'Capacity unknown') +
+            (x.retention ? ' · ' + x.retention.drop + ' mV retention drop' : '') +
+            (x.load ? ' · ' + x.load.sag + ' mV sag at ' + x.load.amps + ' A' : ''),
         ),
         gaps(x, j).length ? notice('Before planning · ' + gaps(x, j).join(', '), 'warn') : '',
         unknowns(x).length ? notice('Unknown · ' + unknowns(x).join(', ')) : '',
@@ -1968,36 +2015,7 @@ function form(a, id) {
             )
           : '',
         repair ? repairChoices() : '',
-        !actual && stock.length > j.size
-          ? details(
-              'Choose ' + j.size + ' candidates',
-              stack(
-                ...stock.map(
-                  (v) =>
-                    '<label class="tick"><input type="checkbox" name="candidateId" value="' +
-                    esc(v.id) +
-                    '" ' +
-                    (j.plan?.ids.includes(v.id) ? 'checked' : '') +
-                    '><span>' +
-                    esc(
-                      [
-                        v.label,
-                        v.serial || v.id,
-                        v.screen.group,
-                        v.screen.v + ' V',
-                        v.screen.ir + ' mΩ',
-                        v.capacity && v.capacity.mah + ' mAh',
-                      ]
-                        .filter(Boolean)
-                        .join(' · '),
-                    ) +
-                    '</span></label>',
-                ),
-                btn('Use selected candidates', 'useSelection'),
-              ),
-              !j.plan && !repair,
-            )
-          : '',
+        !actual && stock.length > j.size ? chooseCandidates(stock, repair) : '',
         area(
           'order',
           actual
@@ -2096,6 +2114,63 @@ function searchRecords(q = '') {
       ),
     ) || ''
   if (!matches.length) $('#matches').textContent = 'No matching modules.'
+}
+function updateSelection() {
+  const status = $('#chosenCount')
+  if (!status) return
+  const count = $('#entry').querySelectorAll('[name=candidateId]:checked').length
+  const remaining = j.size - count
+  status.textContent =
+    count +
+    ' selected' +
+    (remaining > 0 ? ' · choose ' + remaining + ' more' : remaining < 0 ? ' · remove ' + -remaining : '')
+}
+function chooseCandidates(stock, repair) {
+  const { groups, differences } = comparisonGroups(stock, j)
+  return details(
+    'Choose ' + j.size + ' candidates',
+    stack(
+      ...groups
+        .filter((group) => group.items.length >= j.size)
+        .map((group) =>
+          stack(
+            k(groupDescription(group, differences)),
+            group.items.length === j.size
+              ? btn('Use all ' + j.size + ' in this group', 'useGroup', '', group.items[0].id)
+              : btn(
+                  'Select all ' + group.items.length + ' · remove ' + (group.items.length - j.size),
+                  'selectGroup',
+                  '',
+                  group.items[0].id,
+                ),
+            ...group.items.map(
+              (v) =>
+                '<label class="tick"><input type="checkbox" name="candidateId" value="' +
+                esc(v.id) +
+                '" ' +
+                (j.plan?.ids.includes(v.id) ? 'checked' : '') +
+                '><span>' +
+                esc(
+                  [
+                    v.label,
+                    v.serial || v.id,
+                    v.screen.v + ' V',
+                    v.screen.ir + ' mΩ',
+                    v.capacity && v.capacity.mah + ' mAh',
+                    decisionReason(v),
+                  ]
+                    .filter(Boolean)
+                    .join(' · '),
+                ) +
+                '</span></label>',
+            ),
+          ),
+        ),
+      '<div role="status" id="chosenCount"></div>',
+      btn('Use selected candidates', 'useSelection'),
+    ),
+    !j.plan && !repair,
+  )
 }
 function repairChoices() {
   const slots = physical(s, j)
@@ -2229,7 +2304,8 @@ function report() {
           ' · ' +
           (x.serial || x.id),
         [
-          x.hold?.reason || [x.grade, decisionReason(x)].filter(Boolean).join(' · '),
+          x.hold?.reason || [gradeText(x), decisionReason(x)].filter(Boolean).join(' · '),
+          savedComparison(x),
           x.screen
             ? x.screen.v + ' V / ' + x.screen.ir + ' mΩ · ' + x.screen.group + ' · ' + dt(x.screen.at)
             : 'No current AC reading',
@@ -2255,7 +2331,7 @@ function report() {
       .map((x) =>
         task(
           x.label + ' · ' + x.id,
-          [x.hold?.reason || x.grade, decisionReason(x)].filter(Boolean).join(' · '),
+          [x.hold?.reason || gradeText(x), decisionReason(x)].filter(Boolean).join(' · '),
           '',
         ),
       ),
@@ -2424,6 +2500,10 @@ document.addEventListener('click', async (e) => {
       const ids = [...button.form.querySelectorAll('[data-replace]')].map((el) => el.value)
       if (ids.some((id) => !id) || new Set(ids).size !== j.size)
         throw Error('Choose a distinct candidate for every slot.')
+      checkComparison(
+        ids.map((id) => byId(s, id)),
+        j,
+      )
       const order = button.form.elements.order
       order.value = nameList(ids)
       order.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2431,9 +2511,26 @@ document.addEventListener('click', async (e) => {
       order.focus()
       return
     }
-    if (a === 'useSelection') {
-      const ids = new FormData($('#entry')).getAll('candidateId')
+    if (a === 'selectGroup') {
+      const group = comparisonGroups(selected(s, j), j).groups.find((g) => g.items[0].id === id)
+      const ids = new Set(group.items.map((x) => x.id))
+      const boxes = [...button.form.querySelectorAll('[name=candidateId]')]
+      for (const box of boxes) box.checked = ids.has(box.value)
+      boxes[0].dispatchEvent(new Event('input', { bubbles: true }))
+      return
+    }
+    if (a === 'useSelection' || a === 'useGroup') {
+      const ids =
+        a === 'useGroup'
+          ? comparisonGroups(selected(s, j), j)
+              .groups.find((group) => group.items[0].id === id)
+              .items.map((x) => x.id)
+          : new FormData($('#entry')).getAll('candidateId')
       if (ids.length !== j.size) throw Error('Select exactly ' + j.size + ' candidates.')
+      checkComparison(
+        ids.map((id) => byId(s, id)),
+        j,
+      )
       const order = $('#entry [name=order]')
       order.value = nameList(ids)
       order.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2470,6 +2567,11 @@ document.addEventListener('click', async (e) => {
       if (ids.length !== j.size || new Set(ids).size !== j.size)
         throw Error('Enter ' + j.size + ' unique labels.')
       if (editing.action === 'actual') checkActualOrder(j, ids)
+      else
+        checkComparison(
+          ids.map((id) => byId(s, id)),
+          j,
+        )
       $('#error').textContent = ''
       $('#preview').innerHTML = mapView({ ids, blockMap: j.review?.blockMap, rev: 'preview', at: new Date() })
       return
@@ -2553,6 +2655,7 @@ document.addEventListener('input', (e) => {
       card.hidden = !card.dataset.match.includes(field.value.trim().toLowerCase())
   if (field.name === 'lookup') searchRecords(field.value)
   if (field.matches('[data-replace], [name=candidateId]')) {
+    updateSelection()
     const order = field.form.elements.order
     order.value = ''
     order.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2749,43 +2852,61 @@ function firstSteps() {
     ),
   )
 }
+function gradeText(x) {
+  if (x.grade !== 'candidate') return x.grade
+  const missing = gaps(x, j)
+  if (j.hold) missing.push('pack hold review')
+  if (pendingPlacement(s, x)) missing.push('placement confirmation')
+  if (isFitted(s, x) && fittedIn(s, x.id).id !== j.packId)
+    missing.push('recorded removal from the other pack')
+  return missing.length ? 'Candidate unavailable · needs ' + missing.join(', ') : 'Candidate for planning'
+}
+const signed = (n, places) => (n > 0 ? '+' : '') + n.toFixed(places)
+function deltaText(match) {
+  return (
+    signed(match.deltaMilliOhms, 3) + ' mΩ · ' + signed(match.deltaMv, 0) + ' mV vs median of ' + match.count
+  )
+}
+function savedComparison(x) {
+  if (x.grade === 'pending') return ''
+  const basis = x.history.findLast((event) => event.action === 'decision')?.details.basis
+  if (!basis?.screen) return ''
+  return 'At decision · ' + (basis.comparison ? deltaText(basis.comparison) : 'No comparison available')
+}
 function decisionReason(x) {
   if (x.grade === 'pending') return ''
-  return x.history.findLast((event) => event.action === 'decision')?.details.reason || ''
+  const entry = x.history.findLast((event) => event.action === 'decision')?.details
+  if (!entry) return ''
+  return (
+    (entry.basis?.path && entry.basis.path !== j?.path ? paths[entry.basis.path] + ' · ' : '') + entry.reason
+  )
 }
 function comparison(x) {
   if (!x.screen) return ''
-  const pool = members(s, j).filter((t) => t.screen && !t.hold && screenKey(t.screen) === screenKey(x.screen))
-  if (pool.length < 2) return muted('No other module has a screen in this group.')
-  const median = (key) => {
-    const a = pool.map((t) => t.screen[key]).sort((a, b) => a - b),
-      i = Math.floor(a.length / 2)
-    return (a[i] + a[a.length - 1 - i]) / 2
-  }
-  const ir = median('ir'),
-    v = median('v')
-  const range = (key) => {
-    const values = pool.map((t) => t.screen[key])
-    return Math.min(...values).toFixed(3) + '–' + Math.max(...values).toFixed(3)
-  }
-  const signed = (n, places) => (n > 0 ? '+' : '') + n.toFixed(places)
+  const match = screenComparison(members(s, j), x)
+  if (!match)
+    return stack(
+      muted(
+        x.hold ? 'Excluded from comparisons during hold.' : 'No other module has a screen in this group.',
+      ),
+      savedComparison(x) ? muted(savedComparison(x)) : '',
+    )
+  const { medianV: v, medianMilliOhms: ir } = match
+  const saved = savedComparison(x)
   return stack(
-    notice(
-      'Group of ' +
-        pool.length +
-        ' · median ' +
-        ir.toFixed(3) +
-        ' mΩ / ' +
-        v.toFixed(3) +
-        ' V · range ' +
-        range('ir') +
-        ' mΩ / ' +
-        range('v') +
-        ' V. Repeat unexpected readings under matched conditions.',
-    ),
+    notice(deltaText(match)),
+    saved && saved !== 'At decision · ' + deltaText(match) ? muted(saved) : '',
+    muted(x.screen.group + ' · median ' + ir.toFixed(3) + ' mΩ / ' + v.toFixed(3) + ' V'),
     details(
       'Comparison readings and exclusions',
       stack(
+        muted(
+          'Range · ' +
+            match.rangeMilliOhms.join('–') +
+            ' mΩ / ' +
+            match.rangeV.join('–') +
+            ' V. Repeat unexpected readings under matched conditions.',
+        ),
         ...members(s, j).map((t) => {
           const r = t.screen
           const excluded = t.hold

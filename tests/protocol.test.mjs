@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { service } from '../app/server.mjs'
 import {
   members,
+  selected,
+  comparisonGroups,
+  checkComparison,
   faultPositions,
   reviewStatus,
   dischargeTrend,
@@ -266,15 +269,28 @@ test('batch link, reviewed vehicle map and suggestions preserve identity, locks 
   }
   const grade = { action: 'decision', job, grade: 'candidate', reason: 'Synthetic review' }
   await post({ ...external, id: ids[0], v: 7, qualification: '' }, 400)
+  let mixed
   for (const [i, id] of ids.entries()) {
     await post({ ...external, id, v: 7 + i / 100, frequencyHz: i === 0 ? 500 : 1000 })
-    await post({ ...grade, id })
+    mixed = await post({ ...grade, id })
   }
+  const packJob = mixed.jobs[0]
+  const summary = comparisonGroups(selected(mixed, packJob), packJob)
+  assert.equal(summary.largest, 27)
+  assert.deepEqual(summary.differences, ['AC method'])
+  assert.equal(summary.groups[1].items[0].id, ids[0])
+  const evidence = mixed.modules[28].history.at(-1).details.basis
+  assert.equal(evidence.path, 'fast')
+  assert.equal(evidence.comparison.count, 27)
+  assert.equal(evidence.comparison.deltaMv, 130)
+  assert.deepEqual(evidence.unknown, ['usable capacity', 'storage retention', 'response under load'])
   const plan = { action: 'plan', job, ids, lockedSlots: '28', reason: 'Training', confirm: true }
   await post(plan, 400)
   await post({ ...external, id: ids[0], v: 7 })
   await post({ ...grade, id: ids[0] })
   const state = await post(plan)
+  assert.deepEqual(state.modules[28].history.at(-1).details.basis, evidence)
+  assert.equal(comparisonGroups(selected(state, state.jobs[0]), state.jobs[0]).largest, 28)
   const order = suggestOrder(state, state.jobs[0], ids)
   assert.equal(order[27], ids[27])
   assert.equal(order[26], ids[26])
@@ -392,4 +408,28 @@ test('an unplaced build-sheet entry stays off the shelf across links and deletio
   const moved = await post(screen)
   assert.equal(members(moved, moved.shelf).length, 2)
   assert.equal(moved.modules[1].screen.ir, 9)
+})
+
+test('Full grouping checks all three method groups and measured load conditions', () => {
+  const a = {
+    grade: 'candidate',
+    screen: { group: 'A' },
+    capacity: { group: 'D' },
+    retention: { group: 'R' },
+    load: { group: 'L', amps: 2, seconds: 4 },
+  }
+  const full = { path: 'full' }
+  for (const [measurement, field, value, description] of [
+    ['capacity', 'group', 'other', 'Discharge'],
+    ['retention', 'group', 'other', 'Retention'],
+    ['load', 'group', 'other', 'Load method'],
+    ['load', 'amps', 3, 'Load current'],
+    ['load', 'seconds', 5, 'Load duration'],
+  ]) {
+    const b = structuredClone(a)
+    b[measurement][field] = value
+    assert.deepEqual(comparisonGroups([a, b], full).differences, [description])
+    assert.throws(() => checkComparison([a, b], full), new RegExp(description))
+    assert.equal(comparisonGroups([a, b], { path: 'fast' }).largest, 2)
+  }
 })

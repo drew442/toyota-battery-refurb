@@ -12,7 +12,7 @@ from qr_fixture import simulated_camera
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def existing_pack(api, base):
+def existing_pack(api, base, split=False):
     """Record the donor and original screens before the physical build."""
     state = api.get(base + "/api/state").json()["state"]
     assert state["version"] == 0
@@ -41,7 +41,8 @@ def existing_pack(api, base):
     save("add", job="shelf", rows=originals + donors)
     for module in state["modules"]:
         save("screen", job="shelf", id=module["id"], at=module["created"], condition="clear",
-             v=7.8, ir=7, temp=23, group="Training", location=module["location"])
+             v=7.8, ir=7, temp=23, group="Other method" if split and module["label"] == "21" else "Training",
+             location=module["location"])
         save("decision", job="shelf", id=module["id"], grade="candidate", reason="Simulation only")
     save("job", start="built", path="fast", name="Training pack", size=21)
     job = state["jobs"][0]["id"]
@@ -107,6 +108,13 @@ def repair(browser, base, width):
     click("Review order")
     labels = [module["label"] for module in initial["modules"][:21]]
     labels[7], labels[20] = "D08", "D21"
+    page.get_by_text("Choose 21 candidates", exact=True).click()
+    click("Select all 23 · remove 2")
+    expect(page.locator("#chosenCount")).to_have_text("23 selected · remove 2")
+    page.locator('[name=candidateId]').nth(7).uncheck()
+    page.locator('[name=candidateId]').nth(20).uncheck()
+    expect(page.locator("#chosenCount")).to_have_text("21 selected")
+    click("Use selected candidates")
     page.get_by_text("Replace modules in recorded slots", exact=True).click()
     for slot, donor in ((8, 21), (21, 22)):
         page.locator(f'[data-replace="{slot}"]').select_option(initial["modules"][donor]["id"])
@@ -217,6 +225,62 @@ def repair(browser, base, width):
     print(f"OK {width} px · existing 21-slot repair, substitution, block 4, unpaired slot and report")
 
 
+def mixed_groups(browser, base, width):
+    page = browser.new_page(viewport={"width": width, "height": 850})
+    page.set_default_timeout(4500)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    initial = existing_pack(page.request, base, split=True)
+    page.goto(base)
+
+    def click(name):
+        page.get_by_role("button", name=name, exact=True).first.click()
+
+    def save():
+        with page.expect_response(base + "/api/action") as result:
+            page.locator("#entry button.primary").last.click()
+        assert result.value.ok, result.value.text()
+        expect(page.locator("dialog")).not_to_be_visible()
+
+    click("Packs")
+    click("New job")
+    page.check("[name=start][value=fault]")
+    page.fill("[name=fault]", "Mixed training groups")
+    click("Create job")
+    click("Record diagnostics")
+    page.fill("[name=context]", "Simulation")
+    save()
+    click("Record review")
+    page.fill("[name=direction]", "Training reference")
+    save()
+    expect(page.locator("main")).to_contain_text("20 / 21")
+    click("Review groups")
+    expect(page.locator("main")).to_contain_text("1 short")
+    expect(page.locator("main")).to_contain_text("Different AC group")
+    expect(page.get_by_role("button", name="Review order", exact=True)).to_have_count(0)
+    click("Link shelf stock")
+    page.get_by_label("D21 · 000SIM-D21", exact=False).check()
+    save()
+    click("Pack")
+    click("Review order")
+    page.get_by_text("Choose 21 candidates", exact=True).click()
+    click("Use all 21 in this group")
+    expected = [m["label"] for m in initial["modules"][:20]] + ["D21"]
+    expect(page.locator("#entry [name=order]")).to_have_value(", ".join(expected))
+    click("Compare pairs")
+    expect(page.locator("#preview article.tile")).to_have_count(10)
+    assert page.evaluate("document.querySelector('dialog').scrollWidth <= document.querySelector('dialog').clientWidth")
+    page.fill("[name=reason]", "Reviewed fictional group")
+    page.check("[name=confirm]")
+    save()
+    state = page.request.get(base + "/api/state").json()["state"]
+    assert state["jobs"][-1]["plan"]["labels"] == expected
+    assert state["packs"][0]["slots"] == initial["packs"][0]["slots"]
+    assert not errors, errors
+    page.close()
+    print(f"OK {width} px · mixed methods, shortage and explicit group selection")
+
+
 def run(exercise=repair):
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.getenv("CHROME") or None)
@@ -241,3 +305,4 @@ def run(exercise=repair):
 
 if __name__ == "__main__":
     run()
+    run(mixed_groups)

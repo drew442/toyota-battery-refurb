@@ -302,6 +302,85 @@ export function screenKey(screen) {
   return JSON.stringify([screen.group, screen.alternative || null])
 }
 
+export function screenComparison(items, m) {
+  if (!m.screen || m.hold) return null
+  const key = screenKey(m.screen)
+  const pool = items.filter((x) => !x.hold && x.screen && screenKey(x.screen) === key)
+  if (pool.length < 2 || !pool.some((x) => x.id === m.id)) return null
+  const stats = (field) => {
+    const values = pool.map((x) => x.screen[field]).sort((a, b) => a - b)
+    const mid = Math.floor(values.length / 2)
+    return { median: (values[mid] + values[values.length - 1 - mid]) / 2, range: [values[0], values.at(-1)] }
+  }
+  const { median: ir, range: rangeMilliOhms } = stats('ir')
+  const { median: v, range: rangeV } = stats('v')
+  return {
+    count: pool.length,
+    medianV: v,
+    medianMilliOhms: ir,
+    rangeMilliOhms,
+    rangeV,
+    deltaMv: Math.round((m.screen.v - v) * 1000),
+    deltaMilliOhms: Number((m.screen.ir - ir).toFixed(3)),
+  }
+}
+function decisionBasis(s, j, m) {
+  return {
+    path: j.path,
+    screen: m.screen && {
+      group: m.screen.group,
+      alternative: m.screen.alternative || null,
+      at: m.screen.at,
+      v: m.screen.v,
+      ir: m.screen.ir,
+      temp: m.screen.temp,
+    },
+    comparison: screenComparison(members(s, j), m),
+    deliveredMah: m.capacity?.mah ?? null,
+    retentionDropMv: m.retention?.drop ?? null,
+    loadSagMv: m.load?.sag ?? null,
+    unknown: unknowns(m),
+  }
+}
+
+// Group the same fields that are checked again when the operator saves an order.
+function comparisonFields(m, j) {
+  const fields = {
+    'AC group': m.screen.group,
+    'AC method': m.screen.alternative || null,
+  }
+  if (j.path === 'full')
+    Object.assign(fields, {
+      Discharge: m.capacity.group,
+      Retention: m.retention.group,
+      'Load method': m.load.group,
+      'Load current': m.load.amps,
+      'Load duration': m.load.seconds,
+    })
+  return fields
+}
+
+export function comparisonGroups(items, j) {
+  const grouped = new Map()
+  for (const m of items) {
+    const fields = comparisonFields(m, j)
+    const key = JSON.stringify(fields)
+    if (!grouped.has(key)) grouped.set(key, { fields, items: [] })
+    grouped.get(key).items.push(m)
+  }
+  const groups = [...grouped.values()].sort((a, b) => b.items.length - a.items.length)
+  const differences = Object.keys(groups[0]?.fields || {}).filter(
+    (key) => new Set(groups.map((g) => JSON.stringify(g.fields[key]))).size > 1,
+  )
+  return { groups, differences, largest: groups[0]?.items.length || 0 }
+}
+
+export function checkComparison(items, j) {
+  for (const m of items) must(m.grade === 'candidate' && !gaps(m, j).length, m.label + ' needs review.')
+  const { differences } = comparisonGroups(items, j)
+  must(!differences.length, 'Choose one comparison group. Differences · ' + differences.join(', '))
+}
+
 // Only arrange a complete operator selection. Preserve locked slots and the odd final slot.
 export function suggestOrder(s, j, ids) {
   const items = scope(s, j, ids)
@@ -500,22 +579,7 @@ function scope(s, j, ids) {
 function eligible(s, j, items) {
   must(j.start !== 'fault' || j.diagnostic, 'Record the original fault evidence first.')
   must(!j.hold && j.review, 'Record the pack fault and slot direction first.')
-  for (const m of items) must(m.grade === 'candidate' && !gaps(m, j).length, m.label + ' needs review.')
-  must(
-    new Set(items.map((m) => screenKey(m.screen))).size === 1,
-    'Use a common AC method, preparation and comparison group.',
-  )
-  if (j.path === 'full') {
-    for (const key of ['capacity', 'load', 'retention'])
-      must(
-        new Set(items.map((m) => m[key].group)).size === 1,
-        'Different ' + key + ' methods. Reconcile conditions before planning.',
-      )
-    must(
-      new Set(items.map((m) => m.load.amps + '@' + m.load.seconds)).size === 1,
-      'Load current or duration differs.',
-    )
-  }
+  checkComparison(items, j)
 }
 function problem(target, reason, now) {
   target.hold = { reason: target.hold ? target.hold.reason + ' / ' + reason : reason, since: now }
@@ -643,7 +707,13 @@ export function apply(s, p, now) {
     must(m && (j.id === 'shelf' || j.moduleIds.includes(m.id)), 'Link the module to this job first.')
     moduleAction(s, j, m, act, p, now)
     if (act !== 'note') markAffected(s, [m.id], m.label + ' · ' + act, j)
-    record(m, act, now, act === 'start' ? { ...p, methodSnapshot: m.run.profile } : p, j)
+    const details =
+      act === 'start'
+        ? { ...p, methodSnapshot: m.run.profile }
+        : act === 'decision'
+          ? { ...p, basis: decisionBasis(s, j, m) }
+          : p
+    record(m, act, now, details, j)
     return m.id
   }
   switch (act) {
