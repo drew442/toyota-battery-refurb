@@ -1,0 +1,16 @@
+/private/*
+!/private/.keep
+/data/
+/backups/
+*.db*
+*.sqlite*
+.env*
+!.env.example
+*.log
+node_modules/
+__pycache__/
+playwright-report/
+test-results/
+.DS_Store
+*.zip
+*.bundle
