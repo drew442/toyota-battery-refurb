@@ -22,6 +22,15 @@ The first delivery priority is fast, repeatable **evidence capture and planning*
 - The supported target geometry is NHW20. Donor identity is unrestricted, compatibility is reviewed. Additional packs require their own confirmed profile. As-built slots are retained until a verified replacement map. A full physical teardown and release workflow is still needed.
 - SQLite contains the full record. JSON is a readable snapshot. CSV is an event extract. They are not restore formats. The application has no multi-user access model.
 
+## Local milestone status
+
+- Loose stock can be registered before the service review. Screening still requires a qualified scope review. Planning and actual mapping require a confirmed physical direction. A fault starts with diagnostic evidence, and an assembled pack starts with its service reference and build sheet.
+- Dialog drafts are recoverable in the same browser tab. On conflict, close, refresh, reopen the same record and restore the fields. Recheck the current record and re-enter confirmations before saving. Drafts are browser-local and do not create workshop events.
+- Fast review shows the group range, median, individual deviations and exclusions alongside the individual disposition. Mark an outlier for retest to put it in the Today queue, then repeat from the module record. The external RC3563 form captures the report, actual observation time, instrument, method, status and uncertainty. Only explicitly reviewed comparable readings populate the current screen.
+- Actual order can be entered by slot or pasted from a build sheet using labels or serials. The plan preserves locked positions unless the reviewer explicitly approves a change. The revised map retains prior revisions and identifies changed blocks. Substitution requires a confirmed location for the removed stock and fresh pack verification. The report includes the latest vehicle evidence and its fitted revision.
+- Tested on WSL2 with Node 24, isolated Compose and real Chromium at 360 and 1366 CSS pixels. The browser rehearsal covers stock, stale submission recovery, a fault hold, actual order by serial, independent verification, a returning fault, report and backup download. The Node suite also verifies clean restore with an occupied channel, due reading, hold and fitted map. The existing loopback deployment at port 8787 was healthy and was left in place. There is no database migration.
+- Still open for this milestone: an observed novice session and physical phone access. Forms on the job creation page do not have dialog draft recovery. Qualified equipment settings and actual pack checks still depend on the applicable procedures. No hardware or real workshop data was used for the rehearsal.
+
 ## First milestone for the local CLI
 
 Work in this order. Do not wait on the custom load tester or a complete technical library to improve software.

@@ -122,7 +122,7 @@ async function api(url, opts = {}) {
     )
     throw Error('Enter the workshop access key.')
   }
-  if (!res.ok) throw Error((await res.json()).error)
+  if (!res.ok) throw Object.assign(Error((await res.json()).error), { status: res.status })
   return res
 }
 async function refresh(initial = false) {
@@ -283,12 +283,14 @@ function today() {
             'Record findings',
             'note',
           ]
+        : j.start === 'stock' && !ms.length
+          ? ['Identify the loose stock', 'Record labels, source and shelf location. Pack orientation can wait.', 'Add modules', 'add']
         : !j.review
           ? [
               'Confirm the job scope',
               j.start === 'fault'
                 ? 'Review the diagnostic record. A block reading cannot identify which of its two modules is weak.'
-                : 'Confirm pack identity, orientation, the relevant reference and qualified review.',
+                : built ? 'Confirm the build sheet, orientation and applicable service reference.' : 'Record the qualified scope for screening. Confirm pack orientation before planning.',
               'Record review',
               'review',
             ]
@@ -345,7 +347,9 @@ function today() {
                             'pack',
                           ]
                         : stock.length >= 28
-                          ? [
+                          ? !j.review.direction
+                            ? ['Confirm the pack layout', 'Record the verified block 1 reference before ordering candidates.', 'Record review', 'review']
+                            : [
                               'Compare your 28 candidates',
                               'Check missing evidence and differences before saving an order.',
                               'Review pack',
@@ -375,6 +379,11 @@ function today() {
     ]
       .map(([n, t]) => `<div class="stat"><b>${n}</b><small>${t}</small></div>`)
       .join('')}</div>`,
+    !built && !j.hold && j.review && ms.some((x) => x.grade === 'retest' && !x.hold)
+      ? details('Retest queue', stack(...ms.filter((x) => x.grade === 'retest' && !x.hold).map(
+          (x) => task(x.label, decisionReason(x) || x.location, openM(x)),
+        )))
+      : '',
     j.actual?.stale || j.plan?.stale
       ? notice('Layout needs review · ' + (j.actual?.stale || j.plan.stale), 'bad')
       : '',
@@ -609,8 +618,8 @@ function moduleView() {
         free && j.review
           ? row(
               primary(
-                fitted ? 'Transcribe prior screen' : m.screen ? 'Repeat screen' : 'Record screen',
-                'screen',
+                fitted || j.start === 'built' ? 'Transcribe prior screen' : m.screen ? 'Repeat screen' : 'Record screen',
+                fitted || j.start === 'built' ? 'externalScreen' : 'screen',
                 m.id,
               ),
               btn('Disposition', 'decision', '', m.id),
@@ -650,10 +659,14 @@ function moduleView() {
         k('Current evidence'),
         info(Object.fromEntries(evidence)),
         comparison(m),
+        free && !fitted && j.review && j.start !== 'built' && !j.hold
+          ? btn('Record external RC3563 evidence', 'externalScreen', '', m.id)
+          : '',
         j.path === 'fast' && unknowns(m).length
           ? notice('Unverified · ' + unknowns(m).join(', '), 'warn')
           : '',
         m.screen ? muted('Measured ' + dt(m.screen.at) + ' · ' + m.screen.temp + ' °C') : '',
+        m.screen?.external ? details('External evidence', info(m.screen.external)) : '',
       ),
       firstSteps(),
       deviceNotes(),
@@ -711,11 +724,14 @@ function mapView(map) {
         (map.direction || j.review?.direction || 'Review direction'),
     ),
     map.stale ? notice(map.stale, 'bad') : '',
+    map.lockedSlots?.length ? muted('Locked planned slots · ' + map.lockedSlots.join(', ')) : '',
+    map.changedBlocks?.length ? notice('Changed blocks · ' + map.changedBlocks.join(', ') + '. Review the new actual revision.') : '',
     `<div class="pack">${Array.from({ length: 14 }, (_, i) => {
       const [a, b] = map.ids.slice(i * 2, i * 2 + 2).map((id) => byId(s, id)),
         r = pair(a, b)
       return `<article class="tile">${k('Block ' + (i + 1) + ' · slots ' + (2 * i + 1) + ' / ' + (2 * i + 2))}
       ${row(openM(a), openM(b), a.hold || b.hold ? pill('Hold', 'bad') : '')}
+      ${muted(a.id + ' / ' + b.id)}
       ${muted('Limiting mAh ' + (r.weak ?? '—') + ' · gap ' + (r.gap ?? '—'))}
       ${muted('Sum mΩ ' + (r.ir ?? '—') + ' · ΔmV ' + (r.spread ?? '—') + ' · sag mV ' + (r.sag ?? '—'))}</article>`
     }).join('')}</div>`,
@@ -795,7 +811,7 @@ function quality() {
           'Actual order, assembly, cooling, sense and pack insulation records.',
           primary('Record checks', 'qa'),
         ),
-    j.followup ? details('Vehicle record', info(j.followup), true) : '',
+    vehicleEvidence(),
     row(btn('Record vehicle result or fault', 'vehicle'), btn('Print report', 'report')),
     deviceNotes(),
   )
@@ -828,10 +844,21 @@ function records() {
 }
 
 let editing
+const draftKey = (edit) => JSON.stringify(['bench-draft', j?.id, edit.action, edit.id])
+function restoreDraft(edit) {
+  const entry = $('#entry')
+  const draft = JSON.parse(sessionStorage.getItem(draftKey(edit)) || 'null')
+  if (!draft) return
+  entry.insertAdjacentHTML('afterbegin', row(
+    btn('Restore unsaved fields', 'restoreDraft'),
+    btn('Discard draft', 'discardDraft'),
+  ))
+}
 function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   editing = { action, id, version: s.version, token: crypto.randomUUID() }
   modal.innerHTML = `<div class="split dialoghead"><h2 id="heading">${esc(title)}</h2>${btn('Close', 'close', 'text')}</div>
   <form class="stack" id="entry">${fields}<div id="error" role="alert"></div>${action ? `<button class="primary">${esc(submit)}</button>` : ''}</form>`
+  if (action) restoreDraft(editing)
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
 }
@@ -942,13 +969,13 @@ function form(a, id) {
               'Save DTCs and INF codes, freeze frame, conditions and block readings before losing the evidence. P0AA6 needs the correct isolation diagnostic path. Check the sense circuit, connectors and cooling before assigning a weak module.',
             )
           : '',
-        ref,
-        reviewer,
-        input('direction', 'Physical start of block 1 and direction toward block 14'),
-        area('outcome', 'Fault findings, scope, configuration and safety verification reference'),
+        input('ref', 'Procedure, revision and applicable section', j.review?.ref),
+        input('reviewer', 'Qualified reviewer', j.review?.reviewer),
+        input('direction', 'Physical start of block 1 and direction toward block 14' + (j.start === 'stock' ? ' · optional until planning' : ''), j.review?.direction || '', 'text', j.start !== 'stock'),
+        area('outcome', 'Fault findings, scope, configuration and safety verification reference', j.review?.outcome),
         tick(
           'confirm',
-          'A qualified reviewer has checked the applicable procedure, layout and prerequisites for this work.',
+          'A qualified reviewer checked the applicable procedure and prerequisites for this scope.',
         ),
       )
     case 'path':
@@ -959,15 +986,23 @@ function form(a, id) {
         reason,
       )
     case 'screen':
+    case 'externalScreen':
       return show(
-        'RC3563 screen',
+        a === 'externalScreen' ? 'Record external RC3563 evidence' : 'RC3563 screen',
+        a === 'externalScreen' ? stack(
+          input('source', 'Traceable measurement report and record reference'),
+          input('instrument', 'Reported instrument identity and range'),
+          input('method', 'Documented preparation, rest and contact method'),
+          area('uncertainty', 'Reported uncertainty or limitations'),
+          pick('status', 'Reported result status', { comparable: 'Completed and reviewed as comparable', observation: 'Incomplete or comparability unverified' }),
+        ) : '',
         notice(
           j.start === 'built' || isFitted(s, x)
             ? 'Existing record only. No connection to an assembled pack.'
             : 'Confirm module identity and condition first. Match the preparation, temperature and four-wire contact points. Repeat unstable readings. Record a hold for concerns.',
         ),
         deviceNotes(),
-        clock(),
+        a === 'externalScreen' ? input('at', 'Actual observation time · device local time', '', 'datetime-local') : clock(),
         pick('condition', 'Condition', {
           clear: 'Inspected · no concern observed',
           concern: 'Concern · place on hold',
@@ -987,7 +1022,7 @@ function form(a, id) {
           ) +
           '</div>',
         opt('notes', 'Observations · required for concern'),
-        j.start !== 'built' && nextScreen(x)
+        a === 'screen' && j.start !== 'built' && nextScreen(x)
           ? '<button type="submit" data-next="1">Save and screen next · ' +
               esc(nextScreen(x).label) +
               '</button>'
@@ -1190,12 +1225,23 @@ function form(a, id) {
             ? 'Re-enter physical labels independently from the build sheet. Any substitution needs review.'
             : 'Starting list in inventory order. No automatic matching. Compare the two members of each pair and confirm the proposed order.',
         ),
-        area('order', '28 friendly names · separate with commas or new lines', nameList(ids)),
+        actual
+          ? details('Enter actual slots individually',
+              stack(...Array.from({ length: 14 }, (_, i) =>
+                cols(...[2 * i + 1, 2 * i + 2].map((slot) =>
+                  opt('slot' + slot, 'Block ' + (i + 1) + ' · slot ' + slot + ' · label or serial'))))))
+          : '',
+        area('order', actual ? 'Or paste 28 actual labels or serials in order' : '28 friendly names · separate with commas or new lines', nameList(ids), !actual),
+        actual && j.actual ? opt('removedLocation', 'Confirmed location for removed modules · required for substitutions') : '',
         '<div id="preview"></div>',
         btn('Compare pairs', 'preview'),
         actual
           ? input('source', 'Physical verification or build sheet reference')
-          : area('reason', 'Comparison review, outliers and limitations'),
+          : stack(
+              opt('lockedSlots', 'Lock planned slot numbers · separate with commas', j.plan?.lockedSlots?.join(', ')),
+              j.plan?.lockedSlots?.length ? tick('approveLocks', 'I approve any changes to the previously locked positions.', false) : '',
+              area('reason', 'Comparison review, outliers and limitations'),
+            ),
         tick(
           'confirm',
           actual
@@ -1252,17 +1298,25 @@ function searchRecords(q = '') {
     ) || ''
   if (!matches.length) $('#matches').textContent = 'No matching modules.'
 }
-function labels(order) {
+function orderIds(data, actual) {
+  const slots = actual ? Array.from({ length: 28 }, (_, i) => data['slot' + (i + 1)].trim()) : []
+  if (slots.some(Boolean)) {
+    if (data.order.trim() || slots.some((slot) => !slot))
+      throw Error('Fill all 28 individual slots or use the pasted order field.')
+    return slots.map((slot) => resolveModule(slot, true))
+  }
+  return data.order.split(/[,\n]/).map((v) => v.trim()).filter(Boolean).map((v) => resolveModule(v, actual))
+}
+function resolveModule(value, serials) {
   const available = members(s, j)
-  return order
-    .split(/[,\n]/)
-    .map((v) => v.trim())
-    .filter(Boolean)
-    .map((v) => {
-      const x = available.find((m) => m.label.toLowerCase() === v.toLowerCase())
-      if (!x) throw Error('Unknown label · ' + v)
-      return x.id
-    })
+  const v = value.toLowerCase()
+  const matches = available.filter((m) => m.label.toLowerCase() === v || (serials && m.serial?.toLowerCase() === v))
+  if (matches.length !== 1) throw Error('Unknown or ambiguous module · ' + value)
+  return matches[0].id
+}
+function vehicleEvidence() {
+  const latest = j.events.findLast((event) => event.action === 'vehicle')
+  return latest ? details('Latest vehicle evidence', info(latest), true) : ''
 }
 function report() {
   const list = j.actual?.ids || j.plan?.ids || members(s, j).map((x) => x.id)
@@ -1277,8 +1331,8 @@ function report() {
       hold: j.hold,
       review: j.review,
       preinstall: j.qa,
-      vehicle: j.followup,
     }),
+    vehicleEvidence(),
     h(j.actual ? 'As built' : j.plan ? 'Proposed plan only' : 'Inventory only'),
     (j.actual || j.plan)?.stale ? notice('Review required · ' + (j.actual || j.plan).stale, 'bad') : '',
     ...list.map((id, i) => {
@@ -1289,8 +1343,12 @@ function report() {
           ' · ' +
           (x.serial || x.id),
         [
-          x.hold?.reason || x.grade,
-          x.screen ? x.screen.v + ' V / ' + x.screen.ir + ' mΩ' : 'No current AC reading',
+          x.hold?.reason || [x.grade, decisionReason(x)].filter(Boolean).join(' · '),
+          x.screen
+            ? x.screen.v + ' V / ' + x.screen.ir + ' mΩ · ' + x.screen.group + ' · ' + dt(x.screen.at)
+            : 'No current AC reading',
+          x.screen?.external ? 'External source · ' + x.screen.external.source +
+            ' · limitations · ' + x.screen.external.uncertainty : '',
           x.capacity ? x.capacity.mah + ' mAh' : '',
           unknowns(x).length ? 'Unknown · ' + unknowns(x).join(', ') : '',
         ]
@@ -1317,8 +1375,25 @@ function errors(error) {
 document.addEventListener('click', async (e) => {
   const button = e.target.closest('[data-go]')
   if (!button) return
+  if (saving) return
   const { go: a, id } = button.dataset
   try {
+    if (a === 'restoreDraft') {
+      const fields = JSON.parse(sessionStorage.getItem(draftKey(editing)) || '{}')
+      for (const field of $('#entry').elements) {
+        if (field.type === 'radio') field.checked = fields[field.name] === field.value
+        else if (field.type === 'checkbox') field.checked = false
+        else if (field.name && field.type !== 'file' && Object.hasOwn(fields, field.name))
+          field.value = fields[field.name]
+      }
+      toast('Draft fields restored. Confirm the current record and review before saving.')
+      return
+    }
+    if (a === 'discardDraft') {
+      sessionStorage.removeItem(draftKey(editing))
+      button.parentElement.remove()
+      return
+    }
     if (['today', 'inventory', 'home', 'module', 'bench', 'pack', 'checks', 'data', 'job'].includes(a)) {
       go(a, id)
       return
@@ -1360,7 +1435,7 @@ document.addEventListener('click', async (e) => {
       return
     }
     if (a === 'preview') {
-      const ids = labels($('[name=order]').value)
+      const ids = orderIds(Object.fromEntries(new FormData($('#entry'))), editing.action === 'actual')
       if (ids.length !== 28 || new Set(ids).size !== 28) throw Error('Enter 28 unique labels.')
       $('#preview').innerHTML = mapView({ ids, rev: 'preview', at: new Date() })
       return
@@ -1422,6 +1497,11 @@ document.addEventListener('input', (e) => {
   if (field.name === 'condition') $('#readings').hidden = field.value === 'concern'
   if (field.name === 'order') $('#preview').innerHTML = ''
 })
+document.addEventListener('input', (event) => {
+  if (event.target.form?.id !== 'entry' || !editing?.action) return
+  sessionStorage.setItem(draftKey(editing), JSON.stringify(Object.fromEntries(new FormData($('#entry')))))
+})
+
 let saving = false
 document.addEventListener('submit', async (e) => {
   e.preventDefault()
@@ -1465,7 +1545,10 @@ document.addEventListener('submit', async (e) => {
         })
       delete command.lines
     }
-    if (data.order) command.ids = labels(data.order)
+    if (['plan', 'actual'].includes(edit.action)) {
+      command.ids = orderIds(data, edit.action === 'actual')
+      for (const name of Object.keys(command)) if (/^slot\d+$/.test(name)) delete command[name]
+    }
     if (['vehicle', 'diagnostic'].includes(edit.action))
       command.volts = data.series.split(/[,\s]+/).filter(Boolean)
     const response = await (
@@ -1474,6 +1557,7 @@ document.addEventListener('submit', async (e) => {
         body: JSON.stringify({ version: edit.version, token: edit.token, command }),
       })
     ).json()
+    if (!creating) sessionStorage.removeItem(draftKey(edit))
     s = response.state
     j = s.jobs.find((x) => x.id === (creating ? response.focus : j.id))
     if (modal.open) modal.close()
@@ -1505,7 +1589,10 @@ document.addEventListener('submit', async (e) => {
     }
     toast('Saved ' + (m ? m.label + ' · ' : '') + 'revision ' + s.version)
   } catch (error) {
-    errors(error)
+    if (error.status === 409 && !creating) {
+      sessionStorage.setItem(draftKey(edit), JSON.stringify(data))
+      errors(Error('Another tab saved first. Close this form, refresh, then reopen and restore the draft. Check the latest evidence before confirming.'))
+    } else errors(error)
   } finally {
     saving = false
   }
@@ -1539,6 +1626,10 @@ function firstSteps() {
     ),
   )
 }
+function decisionReason(x) {
+  if (x.grade === 'pending') return ''
+  return x.history.findLast((event) => event.action === 'decision')?.details.reason || ''
+}
 function comparison(x) {
   if (!x.screen) return ''
   const pool = members(s, j).filter((t) => t.screen && !t.hold && t.screen.group === x.screen.group)
@@ -1551,18 +1642,23 @@ function comparison(x) {
   }
   const ir = median('ir'),
     v = median('v')
-  return notice(
-    'Group of ' +
-      pool.length +
-      ' · median ' +
-      ir.toFixed(3) +
-      ' mΩ and ' +
-      v.toFixed(3) +
-      ' V. This module differs by ' +
-      (x.screen.ir - ir).toFixed(3) +
-      ' mΩ and ' +
-      Math.round((x.screen.v - v) * 1000) +
-      ' mV. Repeat unexpected readings under matched conditions.',
+  const range = (key) => {
+    const values = pool.map((t) => t.screen[key])
+    return Math.min(...values).toFixed(3) + '–' + Math.max(...values).toFixed(3)
+  }
+  const signed = (n, places) => (n > 0 ? '+' : '') + n.toFixed(places)
+  return stack(
+    notice('Group of ' + pool.length + ' · median ' + ir.toFixed(3) + ' mΩ / ' + v.toFixed(3) +
+      ' V · range ' + range('ir') + ' mΩ / ' + range('v') + ' V. Repeat unexpected readings under matched conditions.'),
+    details('Comparison readings and exclusions', stack(...members(s, j).map((t) => {
+      const r = t.screen
+      const excluded = t.hold ? 'Hold · ' + t.hold.reason : !r ? 'Screen missing' :
+        r.group !== x.screen.group ? 'Different comparison group' : ''
+      const reading = r ? r.ir + ' mΩ / ' + r.v + ' V' : ''
+      const delta = excluded ? excluded : signed(r.ir - ir, 3) + ' mΩ / ' +
+        signed(Math.round((r.v - v) * 1000), 0) + ' mV from median'
+      return task(t.label, [reading, delta, decisionReason(t)].filter(Boolean).join(' · '), openM(t))
+    }))),
   )
 }
 function nextScreen(x) {

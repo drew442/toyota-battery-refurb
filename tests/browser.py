@@ -43,17 +43,35 @@ def run(browser, base, w):
     field("vehicle", "NHW20 simulated")
     field("operator", "Test")
     click("Create job")
-    click("Record review")
-    for name in ["ref","reviewer","direction","outcome"]:
-        field(name, "Fictional procedure / simulation")
-    check("confirm")
-    save()
     click("Add modules")
     field("location", "Shelf 2")
     field("lines", f"8,000{w},8\nn8,ABC{w},9")
     check("confirm")
     save()
+    click("Today")
+    click("Record review")
+    for name in ["ref", "reviewer", "outcome"]:
+        field(name, "Fictional procedure / simulation")
+    check("confirm")
+    save()
+    click("Modules")
     click("Screen")
+    field("v", "7.8")
+    click("Close")
+    page.reload()
+    click("Modules")
+    click("Screen")
+    click("Restore unsaved fields")
+    assert page.locator('[name="v"]').input_value() == "7.8"
+    assert page.locator('[name="v"]').get_attribute("inputmode") == "decimal"
+    assert page.evaluate("""async () => {
+      const { state } = await (await fetch('/api/state')).json()
+      return (await fetch('/api/action', {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-Workshop': '1'},
+        body: JSON.stringify({version: state.version, token: crypto.randomUUID(),
+          command: {action: 'note', job: state.jobs[0].id, note: 'Synthetic second tab'}})
+      })).ok
+    }""")
     page.select_option('[name=condition]', "clear")
     field("v", "7.8")
     field("ir", "7.1")
@@ -61,6 +79,15 @@ def run(browser, base, w):
     field("temp", "22")
     check("compatible")
     shot("screen")
+    click("Save and screen next · n8")
+    page.get_by_role("alert").get_by_text("Another tab saved first", exact=False).wait_for()
+    click("Close")
+    click("Refresh")
+    click("Screen")
+    click("Restore unsaved fields")
+    assert page.locator('[name="ir"]').input_value() == "7.1"
+    assert not page.locator('[name="compatible"]').is_checked()
+    check("compatible")
     click("Save and screen next · n8")
     page.get_by_text("RC3563 screen · n8", exact=True).wait_for()
     for name in ["v", "ir", "temp"]:
@@ -102,9 +129,69 @@ def run(browser, base, w):
     with page.expect_download() as download:
         click("SQLite backup")
     assert Path(download.value.path()).read_bytes().startswith(b"SQLite format 3")
+    def create(start, name):
+        click("Jobs")
+        page.check(f'[name=start][value={start}]')
+        page.check('[name=path][value=fast]')
+        field("name", f"{name} {w}")
+        field("vehicle", "Synthetic NHW20")
+        field("operator", "Training")
+        if start == "fault":
+            field("fault", "Fictional warning")
+        click("Create job")
+
+    create("fault", "Synthetic fault")
+    click("Record diagnostics")
+    field("context", "Training scan with no confirmed block")
+    check("concern")
+    save()
+    click("Record findings")
+    field("note", "Training incident note while held")
+    save()
+    shot("fault-hold")
+    assert not page.get_by_role("button", name="Review pack", exact=True).count()
+
+    create("built", "Synthetic build")
+    click("Record review")
+    for name in ["ref", "reviewer", "direction", "outcome"]:
+        field(name, "Fictional build reference")
+    check("confirm")
+    save()
+    click("Add modules")
+    field("location", "Training build sheet")
+    field("lines", "\n".join(f"{i:02d},SYN-{w}-{i:02d},{i}" for i in range(1, 29)))
+    check("confirm")
+    save()
+    click("Pack")
+    click("Record actual order")
+    page.get_by_text("Enter actual slots individually", exact=True).click()
+    for slot in range(1, 29):
+        field(f"slot{slot}", f"SYN-{w}-{slot:02d}")
+    click("Compare pairs")
+    page.get_by_text("Block 14 · slots 27 / 28", exact=True).wait_for()
+    shot("as-built")
+    field("source", "Fictional training build sheet")
+    check("confirm")
+    save()
+    click("Record checks")
+    for name in ["ref", "reviewer", "build", "insulation", "results"]:
+        field(name, "Fictional result and reference")
+    for box in page.locator("#entry input[type=checkbox]").all():
+        box.check()
+    save()
+    click("Record vehicle result or fault")
+    field("fault", "Fictional recurring symptom")
+    field("conditions", "Simulated vehicle outcome")
+    save()
+    page.get_by_text("Latest vehicle evidence", exact=True).wait_for()
+    page.get_by_text("Pack on hold · Fictional recurring symptom", exact=True).wait_for()
+    click("Print report")
+    page.get_by_text("Latest vehicle evidence", exact=True).wait_for()
+    shot("report")
+
     assert not errors, errors
     page.close()
-    print("OK", w, "px · intake, review, identity, measurement, decision, reload, hold, navigation, backup")
+    print("OK", w, "px · stock, draft and conflict recovery, fault hold, as-built map, verification, report, backup")
 
 
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as pw:

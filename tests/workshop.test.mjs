@@ -282,7 +282,10 @@ test('27 is short, 28 unique, unknown load stays explicit, actual independent, l
   save(screen, 'm28')
   save(candidate, 'm28')
   assert.throws(() => save({ ...plan, ids: [...ids(27), 'm1'] }))
-  save({ ...plan, ids: ids(28) })
+  save({ ...plan, ids: ids(28), lockedSlots: '1, 28' })
+  assert.throws(() => save({ ...plan, ids: ids(28).reverse() }), /previously locked/)
+  assert.throws(() => save({ ...plan, ids: ids(28), lockedSlots: '' }), /previously locked/)
+  assert.deepEqual(db.state().jobs[0].plan.lockedSlots, [1, 28])
   assert.throws(() => save({ ...actual, ids: ids(28).reverse() }))
   save({ ...actual, ids: ids(28) })
   save(qa)
@@ -295,13 +298,23 @@ test('27 is short, 28 unique, unknown load stays explicit, actual independent, l
   assert.equal(j.versions.length, 2)
 })
 test('already assembled route has distinct QA and blocks bench actions', (t) => {
-  const { save, db } = setup(t, 28, { start: 'built' })
+  const { save, db } = setup(t, 29, { start: 'built' })
   save({ ...actual, ids: ids(28) })
   assert.throws(() => save(qa))
   assert.throws(() => save({ ...qa, build: 'test', cooling: false }))
   save({ ...qa, build: 'test' })
   assert.throws(() => save(start, 'm2'))
+  const original = db.state().jobs[0].actual
+  const changed = { ...actual, ids: [...ids(27), 'm29'] }
+  assert.throws(() => save(changed), /Confirmed location/)
+  save({ ...changed, removedLocation: 'Training shelf' })
+  const fitted = db.state().jobs[0]
+  assert.deepEqual(fitted.versions[0].ids, original.ids)
+  assert.deepEqual(fitted.actual.changedBlocks, [14])
+  assert.equal(db.state().modules[27].location, 'Training shelf')
+  assert.equal(fitted.qa, null)
   save({ action: 'vehicle', conditions: 'record', fault: 'P0AA6' })
+  assert.equal(db.state().jobs[0].events.at(-1).layout, fitted.actual.rev)
   assert(db.state().jobs[0].hold)
   assert(!db.state().jobs[0].qa)
 })
@@ -321,6 +334,11 @@ test('restart, live SQLite backup, new restore and overwrite refusal', async (t)
   save(screen, 'm2')
   save({ action: 'retention', at, v: 7.8, hours: 24, temp: 21, group: 'test' }, 'm2')
   save({ action: 'hold', reason: 'uncertain' }, 'm3')
+  save({ ...job, name: 'Synthetic restore build', start: 'built' })
+  save({ action: 'add', rows: rows(28).map((row) => ({ ...row, source: 'Synthetic restore source', serial: 'RESTORE-' + row.serial })) }, undefined, 'j2')
+  save(review, undefined, 'j2')
+  save({ ...actual, ids: Array.from({ length: 28 }, (_, i) => 'm' + (i + 4)) }, undefined, 'j2')
+  save({ ...qa, build: 'Synthetic restore build evidence' }, undefined, 'j2')
   const expected = db.state()
   assert.equal((await snapshot(file, copy)).occupied, 1)
   assert.equal(verify(file).digest, restore(copy, restored).digest)
@@ -360,6 +378,31 @@ test('HTTP assets, input checks, state, cross-origin refusal and SQLite download
   )
   assert.equal((await fetch(url + '/api/action', req)).status, 200)
   assert.equal((await (await fetch(url + '/api/state')).json()).state.version, 1)
+  let revision = 1
+  const post = async (command, status = 200) => {
+    const response = await fetch(url + '/api/action', {
+      ...req,
+      body: JSON.stringify({ version: revision, token: crypto.randomUUID(), command: { job: 'j1', ...command } }),
+    })
+    assert.equal(response.status, status)
+    const result = await response.json()
+    if (response.ok) revision = result.state.version
+    return result
+  }
+  await post({ action: 'add', rows: [{ label: 'Training A', source: 'Synthetic lot', location: 'Shelf' }] })
+  const pending = await post({ ...review, direction: '' })
+  assert.equal(pending.state.jobs[0].review.direction, '')
+  await post(plan, 400)
+  const external = {
+    ...screen, id: 'm1', action: 'externalScreen', source: 'Synthetic report A',
+    method: 'Fixture comparison method', instrument: 'Synthetic instrument',
+    uncertainty: 'Training example', status: 'observation',
+  }
+  assert.equal((await post(external)).state.modules[0].screen, null)
+  await post({ ...external, status: 'comparable', source: '' }, 400)
+  const recorded = await post({ ...external, status: 'comparable' })
+  assert.equal(recorded.state.modules[0].screen.external.source, external.source)
+  assert.equal(recorded.state.modules[0].grade, 'pending')
   const backup = await fetch(url + '/api/backup')
   assert.equal(
     Buffer.from(await backup.arrayBuffer())

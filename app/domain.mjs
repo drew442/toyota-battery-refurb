@@ -317,7 +317,7 @@ export function apply(s, p, now) {
       must(!j.hold && p.confirm === true, 'Resolve pack holds and confirm qualified review.')
       j.review = {
         ref: text(p.ref, 'Applicable Toyota service reference and revision'),
-        direction: text(p.direction, 'Verified slot 1, direction and ECU mapping'),
+        direction: j.start === 'stock' ? optional(p.direction) : text(p.direction, 'Verified slot 1, direction and ECU mapping'),
         outcome: text(p.outcome, 'Diagnostic findings and safe scope of work', 1000),
         reviewer: text(p.reviewer, 'Reviewer'),
         at: now,
@@ -351,10 +351,20 @@ export function apply(s, p, now) {
       dirty(j, 'Path changed')
       break
     case 'plan': {
+      must(j.review?.direction, 'Confirm physical block numbering and direction before planning.')
       const items = scope(s, j, p.ids)
       eligible(s, j, items)
       must(j.start !== 'built', 'Use the actual build record for assembled packs.')
       must(p.confirm === true, 'Confirm comparison and individual exceptions.')
+      const priorLocks = j.plan?.lockedSlots ?? []
+      const lockedSlots = p.lockedSlots === undefined ? priorLocks :
+        [...new Set(optional(p.lockedSlots).split(/[,\s]+/).filter(Boolean).map(
+          (slot) => integer(slot, 'Locked slot', 1, 28),
+        ))].sort((a, b) => a - b)
+      const changesLock = priorLocks.some(
+        (slot) => !lockedSlots.includes(slot) || j.plan.ids[slot - 1] !== p.ids[slot - 1],
+      )
+      must(!changesLock || p.approveLocks === true, 'Approve changes to the previously locked slots.')
       if (j.actual && JSON.stringify(j.actual.ids) !== JSON.stringify(p.ids))
         j.actual.stale = 'New proposed order differs from the recorded build'
       j.plan = {
@@ -363,6 +373,7 @@ export function apply(s, p, now) {
         at: now,
         direction: j.review.direction,
         reason: text(p.reason, 'Plan review and accepted uncertainties', 1000),
+        lockedSlots,
         rev: j.versions.length + 1,
         stale: null,
         path: j.path,
@@ -373,6 +384,7 @@ export function apply(s, p, now) {
       break
     }
     case 'actual': {
+      must(j.review?.direction, 'Confirm physical block numbering and direction before mapping.')
       const items = scope(s, j, p.ids)
       must(!items.some((m) => m.run || m.wait), 'Reconcile occupied channels and pending readings.')
       must(p.confirm === true, 'Confirm the actual physical order.')
@@ -385,12 +397,23 @@ export function apply(s, p, now) {
       }
       must(!j.hold && j.review, 'Document applicable service review first.')
       const old = forMap(s, j)
-      for (const m of old) if (!items.includes(m)) m.location = 'Removed · confirm location'
+      const removed = old.filter((m) => !items.includes(m))
+      if (removed.length) {
+        const location = text(p.removedLocation, 'Confirmed location for removed modules')
+        for (const m of removed) {
+          reset(m)
+          m.location = location
+          record(m, 'removed from build', now, { layout: j.actual.rev, location }, j)
+        }
+      }
       j.actual = {
         labels: items.map((m) => m.label),
         ids: [...p.ids],
         at: now,
         source: text(p.source, 'Verification or build record'),
+        changedBlocks: Array.from({ length: 14 }, (_, i) => i + 1).filter(
+          (block) => j.actual && [2 * block - 2, 2 * block - 1].some((i) => j.actual.ids[i] !== p.ids[i]),
+        ),
         direction: j.review.direction,
         rev: j.versions.length + 1,
         stale: null,
@@ -446,6 +469,8 @@ export function apply(s, p, now) {
         must(j.qa && !j.hold && p.confirm === true, 'Document pre-install checks and confirm vehicle review.')
         j.followup = { ...p, volts, at: now }
       }
+      p.layout = j.actual?.rev ?? null
+      if (j.followup) j.followup.layout = p.layout
       break
     }
     case 'note':
@@ -495,10 +520,25 @@ function moduleAction(s, j, m, act, p, now) {
       reset(m)
       invalidate()
       break
+    case 'externalScreen':
     case 'screen': {
       idle()
       const at = moment(p.at, now)
       const condition = one(p.condition, ['clear', 'concern'])
+      let external
+      if (act === 'externalScreen') {
+        external = {
+          source: text(p.source, 'Evidence reference'),
+          instrument: text(p.instrument, 'Instrument and range'),
+          method: text(p.method, 'Reported measurement method'),
+          uncertainty: text(p.uncertainty, 'Uncertainty and limitations'),
+          status: one(p.status, ['comparable', 'observation']),
+        }
+        if (condition === 'clear' && external.status === 'observation') {
+          invalidate()
+          break
+        }
+      }
       if (condition === 'concern') {
         problem(m, text(p.notes, 'Describe concern'), now)
       } else {
@@ -514,6 +554,7 @@ function moduleAction(s, j, m, act, p, now) {
           temp: temp(p.temp),
           group: text(p.group, 'RC3563 comparison group'),
           notes: optional(p.notes),
+          ...(external ? { external } : {}),
         }
         if (!isFitted(s, m)) m.location = text(p.location, 'Physical location')
       }
