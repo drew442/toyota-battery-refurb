@@ -1,6 +1,7 @@
 import { scan, readPhoto, stopCamera } from './qr.mjs'
 import {
   protocolStep,
+  reviewStatus,
   dischargeTrend,
   screenKey,
   suggestOrder,
@@ -190,10 +191,16 @@ function refreshCurrent() {
     page = 'inventory'
   }
 }
+function activeJob(x) {
+  const work = x?.run || x?.wait || (x?.protocol && !x.protocol.complete && x.protocol)
+  return work && context(s, work.job || x.job)
+}
 async function refresh(initial = false) {
   s = (await (await api('state')).json()).state
   if (initial) {
-    j = context(s, localStorage.getItem('current'))
+    const active = byId(s, sessionStorage.getItem('bench-module'))
+    if (activeJob(active)) return go('module', active.id)
+    j = context(s, sessionStorage.getItem('bench-job') ?? localStorage.getItem('current'))
     page = isShelf() ? 'inventory' : j ? 'today' : 'home'
   }
   refreshCurrent()
@@ -213,7 +220,7 @@ function go(to, id) {
   }
   if (to === 'module') {
     m = byId(s, id)
-    if (!j?.moduleIds?.includes(id)) j = s.shelf
+    j = activeJob(m) || (j?.moduleIds?.includes(id) ? j : s.shelf)
   } else m = null
   if (['home', 'packs', 'slots', 'newJob'].includes(to)) {
     j = null
@@ -221,6 +228,9 @@ function go(to, id) {
   }
   if (j) localStorage.setItem('current', j.id)
   else localStorage.removeItem('current')
+  sessionStorage.setItem('bench-job', j?.id || '')
+  if (m && activeJob(m)) sessionStorage.setItem('bench-module', m.id)
+  else sessionStorage.removeItem('bench-module')
   page = to
   render()
   window.scrollTo(0, 0)
@@ -298,7 +308,9 @@ function home() {
           ...active.map((x) =>
             task(
               x.label + ' · ' + x.id,
-              [x.location, advice(x, s.shelf), x.wait && dt(x.wait.due)].filter(Boolean).join(' · '),
+              [x.location, advice(x, activeJob(x) || s.shelf), x.wait && dt(x.wait.due)]
+                .filter(Boolean)
+                .join(' · '),
               openM(x),
             ),
           ),
@@ -448,7 +460,8 @@ function benchNext() {
       x.grade === 'pending' ||
       (x.grade === 'candidate' && gaps(x, j).length),
   )
-  const list = [...new Set([...due, ...work])]
+  const ready = due.filter((x) => reviewStatus(x.wait) !== 'Scheduled')
+  const list = [...new Set([...ready, ...work.filter((x) => !x.wait || x.hold || x.run), ...due])]
   return stack(
     row(btn('Change path', 'path'), btn('Find serial', 'find')),
     list.length
@@ -635,8 +648,8 @@ function today() {
       ...due.map((x) =>
         task(
           x.label + ' · ' + x.wait.kind,
-          x.location + ' · ' + dt(x.wait.due),
-          btn('Record', 'module', '', x.id),
+          x.location + ' · ' + reviewStatus(x.wait) + ' · ' + dt(x.wait.due),
+          btn('Open', 'module', '', x.id),
           Date.parse(x.wait.due) <= Date.now() ? 'warn' : '',
         ),
       ),
@@ -941,7 +954,11 @@ function moduleView() {
             .filter(Boolean)
             .join(' · '),
           m.hold
-            ? 'Review the recorded issue.'
+            ? run
+              ? 'Reconcile F6 ' + run.channel
+              : w
+                ? 'Record or cancel the pending check.'
+                : 'Review the recorded issue.'
             : fitted
               ? 'Check the slot record. Record a move to the shelf after removal.'
               : advice(m, j),
@@ -949,7 +966,7 @@ function moduleView() {
         j.hold
           ? notice('Pack on hold. Restrict entries to observations and incident reconciliation.', 'bad')
           : '',
-        m.hold ? stack(btn('Record recheck', 'resolve', '', m.id)) : '',
+        m.hold && !run && !w ? stack(btn('Record recheck', 'resolve', '', m.id)) : '',
         run
           ? stack(
               notice(
@@ -976,13 +993,16 @@ function moduleView() {
               ),
             )
           : '',
-        w && !run
+        w
           ? stack(
               notice(
-                w.kind + ' · ' + reviewTime(w) + ' · elapsed ' + diff(w.start, new Date().toISOString()),
-                'warn',
+                reviewStatus(w) + ' · ' + w.kind + ' · ' + reviewTime(w),
+                reviewStatus(w) === 'Window missed' ? 'bad' : 'warn',
               ),
-              row(primary('Record reading', 'recheck', m.id), btn('Cancel check', 'cancelWait', '', m.id)),
+              row(
+                btn('Record reading', 'recheck', reviewStatus(w) === 'Scheduled' ? '' : 'primary', m.id),
+                btn('Cancel check', 'cancelWait', '', m.id),
+              ),
             )
           : '',
         free ? moduleActions(m, fitted) : '',
@@ -1241,8 +1261,32 @@ function records() {
 }
 
 let editing
-const draftKey = (edit) =>
-  JSON.stringify(['bench-draft', j?.id, edit.action, edit.id, edit.action === 'assign' ? packFocus : null])
+function draftKey(edit) {
+  const x = byId(s, edit.id)
+  const scope = {
+    assign: packFocus,
+    end: x?.run?.start,
+    release: x?.run?.start,
+    recheck: x?.wait?.start,
+    cancelWait: x?.wait?.start,
+    start: x?.lastPhaseAt,
+  }[edit.action]
+  return JSON.stringify(['bench-draft', j?.id, edit.action, edit.id, scope])
+}
+function previewReview() {
+  const input = $('#entry [name=at]')
+  const status = $('#reviewPreview')
+  const time = Date.parse(input.value)
+  const window = byId(s, editing.id).wait
+  const valid = Number.isFinite(time) && time >= Date.parse(window.start)
+  const timing = valid && reviewStatus(window, time)
+  status.textContent = !valid
+    ? 'Check the observation time.'
+    : timing === 'Due now'
+      ? 'Within the recorded window'
+      : (timing === 'Scheduled' ? 'Early' : 'Late') + ' · Saving records a hold.'
+  status.className = timing === 'Due now' ? 'muted' : 'notice warn'
+}
 function restoreDraft(edit) {
   const entry = $('#entry')
   const draft = JSON.parse(sessionStorage.getItem(draftKey(edit)) || 'null')
@@ -1258,6 +1302,7 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   modal.innerHTML = `<div class="split dialoghead"><h2 id="heading">${esc(title)}</h2>${btn('Close', 'close', 'text')}</div>
   <form class="stack" id="entry">${fields}<div id="error" role="alert"></div>${action ? `<button class="primary">${esc(submit)}</button>` : ''}</form>`
   if (action) restoreDraft(editing)
+  if (action === 'recheck') previewReview()
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
   if (action === 'screen' && !modal.querySelector('[data-go=restoreDraft]'))
@@ -1740,14 +1785,11 @@ function form(a, id) {
     case 'recheck':
       return show(
         'Record ' + x.wait.kind,
-        notice('Start ' + dt(x.wait.start) + ' · review ' + reviewTime(x.wait)),
+        notice('Sydney · ' + reviewTime(x.wait)),
         clock(),
+        '<div id="reviewPreview" role="status"></div>',
         cols(num('v', 'Observed · V'), num('temp', 'Temperature · °C')),
-        tick(
-          'confirm',
-          'Within the reviewed window with no intervening work. Leave unchecked to record an exception.',
-          false,
-        ),
+        tick('confirm', 'Timing and conditions confirmed. Leave unchecked to record an exception.', false),
       )
     case 'cancelWait':
       return show('Withdraw pending check', reason)
@@ -2064,6 +2106,7 @@ document.addEventListener('click', async (e) => {
         toast('Check the pack and job details before saving.')
         return
       }
+      if (editing.action === 'recheck') previewReview()
       if (editing.action === 'place') {
         $('#entry [name=packId]').dispatchEvent(new Event('change', { bubbles: true }))
         const slot = $('#entry [name=slot]')
@@ -2260,6 +2303,10 @@ document.addEventListener('change', async (e) => {
 })
 document.addEventListener('input', (e) => {
   const field = e.target
+  if (field.name === 'at' && editing?.action === 'recheck') {
+    field.form.elements.confirm.checked = false
+    previewReview()
+  }
   if (field.name === 'phase' && editing?.action === 'start') field.form.elements.setup.value = ''
   if (field.name === 'filter')
     for (const card of document.querySelectorAll('[data-match]'))

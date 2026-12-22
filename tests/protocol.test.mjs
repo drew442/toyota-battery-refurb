@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { service } from '../app/server.mjs'
-import { dischargeTrend, protocolStep, suggestOrder } from '../app/domain.mjs'
+import { reviewStatus, dischargeTrend, protocolStep, suggestOrder } from '../app/domain.mjs'
 
 // Synthetic phases only. Times are relative to the observed start.
 const at = (minute) => new Date(Date.UTC(2025, 1, 1, 0, minute)).toISOString()
@@ -135,6 +135,28 @@ test('as-found discharge and late review persist without comparison credit', asy
   assert(late.modules[0].hold)
   assert.equal(late.modules[0].history.at(-1).details.at, at(781))
   await post(start('discharge', 2, 790), 400)
+})
+
+test('a held phase keeps its pending observation until explicitly reconciled', async (t) => {
+  const post = await workshop(t)
+  await post({ ...method, reviewMin: 30, reviewMax: 60 })
+  await post(start('charge', 1, 0))
+  await post(end(300, 5000))
+  await post(release)
+  const held = await post({ action: 'hold', id: 'm1', reason: 'Synthetic incident' })
+  const w = held.modules[0].wait
+  assert.equal(reviewStatus(w, Date.parse(at(329))), 'Scheduled')
+  assert.equal(reviewStatus(w, Date.parse(at(330))), 'Due now')
+  assert.equal(reviewStatus(w, Date.parse(at(360))), 'Due now')
+  assert.equal(reviewStatus(w, Date.parse(at(361))), 'Window missed')
+  const resolve = { action: 'resolve', id: 'm1', resolution: 'Synthetic review' }
+  await post(resolve, 400)
+  const early = await post(recheck(329))
+  assert.match(early.modules[0].hold.reason, /Synthetic incident.*early/)
+  assert.equal(early.modules[0].wait, null)
+  const resolved = await post(resolve)
+  assert.equal(resolved.modules[0].history.at(-2).details.at, at(329))
+  assert.equal(resolved.modules[0].screen, null)
 })
 
 test('abandoning a sequence retains phase history and removes its provisional capacity', async (t) => {

@@ -341,10 +341,15 @@ export function unknowns(m) {
     !m.load && 'response under load',
   ].filter(Boolean)
 }
+export function reviewStatus(wait, time = Date.now()) {
+  if (time < Date.parse(wait.due)) return 'Scheduled'
+  if (wait.until && time > Date.parse(wait.until)) return 'Window missed'
+  return 'Due now'
+}
 export function advice(m, j) {
   if (m.hold) return 'Hold · ' + m.hold.reason
   if (m.run) return m.run.finished ? 'Confirm channel vacancy' : 'Check F6 ' + m.run.channel + ' display'
-  if (m.wait) return 'Record ' + m.wait.kind + ' reading'
+  if (m.wait) return reviewStatus(m.wait) + ' · ' + m.wait.kind
   if (activeProtocol(m)) {
     const step = protocolStep(m, j)
     return 'Record ' + step.phase + ' · cycle ' + step.cycle + ' of ' + step.total
@@ -853,7 +858,7 @@ function moduleAction(s, j, m, act, p, now) {
       invalidate()
       break
     case 'resolve':
-      must(!m.run, 'Confirm the channel is vacant before resolving the hold.')
+      idle()
       reviewHold(m, p)
       reset(m)
       invalidate()
@@ -1077,9 +1082,7 @@ function moduleAction(s, j, m, act, p, now) {
       const v = volt(p.v)
       temp(p.temp)
       if (w.kind !== 'retention') m.lastPhaseAt = at
-      const outsideWindow =
-        Date.parse(at) < Date.parse(w.due) || (w.until && Date.parse(at) > Date.parse(w.until))
-      if (outsideWindow || p.confirm !== true || !v) {
+      if (reviewStatus(w, Date.parse(at)) !== 'Due now' || p.confirm !== true || !v) {
         problem(m, 'Reading early, compromised or outside the agreed window', now)
       } else if (w.kind === 'retention') {
         m.retention = { ...w, end: at, endV: v, drop: Math.round(1000 * (w.v - v)) }

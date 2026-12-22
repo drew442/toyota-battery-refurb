@@ -11,7 +11,8 @@ def at(minutes):
 
 
 def full(browser, base, width):
-    page = browser.new_page(viewport={"width": width, "height": 850}, timezone_id="Australia/Sydney")
+    context = browser.new_context(viewport={"width": width, "height": 850}, timezone_id="Australia/Sydney")
+    page = context.new_page()
     page.set_default_timeout(4500)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -64,6 +65,7 @@ def full(browser, base, width):
         click("Display matches saved method")
         expect(control("setup")).to_have_value(f"Synthetic ref · Synthetic {kind} · Synthetic limits")
         save()
+        page.reload()
         click("Record phase end")
         control("stop").select_option("normal")
         expect(control("mah")).to_have_value("")
@@ -72,14 +74,46 @@ def full(browser, base, width):
             control("comparable").check()
             fill(group="Synthetic comparison")
         save()
+        page.reload()
         click("Confirm vacancy")
         fill(location="Simulated rack")
         control("confirm").check()
         save()
+        page.reload()
+        expect(page.locator("main")).to_contain_text("Window missed")
         click("Record reading")
-        fill(at=at(end + 40), v=7.6, temp=22)
+        expect(control("v")).to_have_value("")
+        expect(control("temp")).to_have_value("")
+        expect(page.get_by_role("button", name="Restore unsaved fields")).to_have_count(0)
+        expect(page.locator("#reviewPreview")).to_contain_text("Late")
+        fill(at=at(end + 29))
+        expect(page.locator("#reviewPreview")).to_contain_text("Early")
         control("confirm").check()
-        save()
+        fill(at=at(end + 40), v=7.6, temp=22)
+        expect(control("confirm")).not_to_be_checked()
+        expect(page.locator("#reviewPreview")).to_contain_text("Within")
+        if cycle == 1 and kind == "charge":
+            page.reload()
+            click("Record reading")
+            expect(control("v")).to_have_value("")
+            click("Restore unsaved fields")
+            expect(control("v")).to_have_value("7.6")
+            expect(page.locator("#reviewPreview")).to_contain_text("Within")
+            other = page.context.new_page()
+            other.goto(base)
+            other.get_by_role("button", name="Open", exact=True).first.click()
+            other.get_by_role("button", name="Record reading", exact=True).click()
+            for name, value in dict(at=at(end + 40), v="7.6", temp="22").items():
+                other.locator(f'#entry [name="{name}"]').fill(value)
+            other.locator('#entry [name="confirm"]').check()
+            with other.expect_response(base + "/api/action") as result:
+                other.locator("#entry button.primary").last.click()
+            assert result.value.ok
+            other.close()
+            page.reload()
+        else:
+            control("confirm").check()
+            save()
 
     phase("charge", 1, 1, 361, 6000)
     phase("discharge", 1, 410, 701, 4850)
@@ -121,7 +155,7 @@ def full(browser, base, width):
     assert module["capacity"]["mah"] == 5050
     assert module["run"] is None and module["wait"] is None
     assert not errors, errors
-    page.close()
+    context.close()
     print(f"OK {width} px · shelf Full, two cycles, review windows, gain, retention, load and decision")
 
 
