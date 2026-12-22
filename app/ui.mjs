@@ -7,6 +7,7 @@ import {
   suggestOrder,
   checkActualOrder,
   physical,
+  faultPositions,
   slotOrder,
   context,
   packById,
@@ -23,6 +24,8 @@ import {
   channels,
   inUse,
   isFitted,
+  isLoose,
+  pendingPlacement,
   pair,
   gaps,
   advice,
@@ -286,6 +289,7 @@ function jobRow(x) {
 }
 function home() {
   const loose = members(s, s.shelf)
+  const unplaced = s.modules.filter((x) => pendingPlacement(s, x))
   const pending = loose.filter((x) => !x.screen && !x.hold).length
   const active = s.modules.filter((x) => x.run || x.wait || x.hold || (x.protocol && !x.protocol.complete))
   return stack(
@@ -314,6 +318,16 @@ function home() {
                 .filter(Boolean)
                 .join(' · '),
               openM(x),
+            ),
+          ),
+        )
+      : '',
+    unplaced.length
+      ? details(
+          'Build sheet entries awaiting placement · ' + unplaced.length,
+          stack(
+            ...unplaced.map((x) =>
+              task(x.label, [x.serial, x.location].filter(Boolean).join(' · '), openM(x)),
             ),
           ),
         )
@@ -474,7 +488,7 @@ function benchNext() {
               x.label,
               x.location +
                 ' · ' +
-                (isFitted(s, x) ? 'Review the slot record' : advice(x, j)) +
+                (isFitted(s, x) ? 'Review the slot record' : advice(x, j, s)) +
                 (x.wait ? ' · ' + dt(x.wait.due) : ''),
               openM(x),
             ),
@@ -504,7 +518,8 @@ function today() {
     (x) => !built && !x.hold && !x.run && !x.wait && ['pending', 'retest'].includes(x.grade),
   )
   const holds = ms.filter((x) => x.hold)
-  const first = pending.find((x) => !x.screen) || pending[0]
+  const first =
+    pending.find((x) => isLoose(s, x) && !x.screen) || pending.find((x) => isLoose(s, x)) || pending[0]
   const next =
     j.start === 'fault' && !j.diagnostic
       ? [
@@ -607,7 +622,7 @@ function today() {
                             : first
                               ? [
                                   'Next · ' + first.label,
-                                  first.location + ' · ' + advice(first, j),
+                                  first.location + ' · ' + advice(first, j, s),
                                   'Open module',
                                   'module',
                                   first.id,
@@ -645,8 +660,19 @@ function today() {
       ? notice('Layout needs review · ' + (j.actual?.stale || j.plan.stale), 'bad')
       : '',
     `<div class="grid">${stack(
-      `<div class="hero">${k('Next action')}<h2 class="big">${esc(next[0])}</h2><p>${esc(next[1])}</p>${row(btn(next[2], next[3], '', next[4]), !j.hold && stock.length < j.size ? stockLink() : '')}</div>`,
-      ...holds.map((x) => card(finding('Hold · ' + x.label, x.hold.reason, 'Record the recheck.'), openM(x))),
+      `<div class="hero">${k('Next action')}<h2 class="big">${esc(next[0])}</h2><p>${esc(next[1])}</p>${row(btn(next[2], next[3], '', next[4]), !built && !j.hold && (j.start !== 'fault' || j.review) && stock.length < j.size ? stockLink() : '')}</div>`,
+      j.hold ? vehicleEvidence() : '',
+      originalBlocks(),
+      ...holds.map((x) =>
+        card(
+          finding(
+            'Hold · ' + x.label,
+            x.hold.reason,
+            x.run ? 'Reconcile the channel.' : x.wait ? 'Record or cancel the check.' : 'Record the recheck.',
+          ),
+          openM(x),
+        ),
+      ),
       ...due.map((x) =>
         task(
           x.label + ' · ' + x.wait.kind,
@@ -657,12 +683,12 @@ function today() {
       ),
       ...ms
         .filter((x) => x.run && !x.hold)
-        .map((x) => task(x.run.channel + ' · ' + x.label, advice(x, j), openM(x))),
-      ms.length && pending.length > 1 ? h('Up next') : '',
-      ...pending
+        .map((x) => task(x.run.channel + ' · ' + x.label, advice(x, j, s), openM(x))),
+      !j.hold && pending.length > 1 ? h('Up next') : '',
+      ...(j.hold ? [] : pending)
         .filter((x) => x !== first)
         .slice(0, 5)
-        .map((x) => task(x.label + ' · ' + x.location, advice(x, j), openM(x))),
+        .map((x) => task(x.label + ' · ' + x.location, advice(x, j, s), openM(x))),
     )}
     ${stack(
       card(
@@ -677,11 +703,12 @@ function today() {
         ),
         row(btn('Change path', 'path'), btn('Job note', 'note')),
       ),
-      originalBlocks(),
       j.start === 'fault'
-        ? notice(
-            'Keep the original DTC and freeze frame. For isolation faults use the exact fault tree before considering donors. Review wiring, voltage sense connections, cooling and other causes.',
-            'warn',
+        ? details(
+            'Fault investigation',
+            muted(
+              'Keep the original codes and freeze frame. Follow the isolation fault tree before considering donors. Review wiring, sense connections and cooling.',
+            ),
           )
         : '',
       firstSteps(),
@@ -761,8 +788,8 @@ function inventory() {
             ) => `<article class="tile" data-match="${esc([x.label, x.serial, x.location, x.source, x.hold ? 'hold' : x.grade].join(' ').toLowerCase())}">
       <div class="split"><h2>${esc(x.label)}</h2>${mark(x)}</div>
       ${muted((x.serial || x.id) + ' · ' + x.location)}
-      <b>${esc(advice(x, j))}</b>${muted(peer(x))}
-      ${row(btn('Open', 'module', '', x.id), btn('Move', 'place', '', x.id), !x.hold && !x.run && !x.wait && !isFitted(s, x) && j.start !== 'built' && !j.hold ? primary('Screen', 'screen', x.id) : '')}
+      <b>${esc(advice(x, j, s))}</b>${muted(peer(x))}
+      ${row(btn('Open', 'module', '', x.id), btn('Move', 'place', '', x.id), !x.hold && !x.run && !x.wait && isLoose(s, x) && j.start !== 'built' && !j.hold ? primary('Screen', 'screen', x.id) : '')}
     </article>`,
           )
           .join('')}</div>`
@@ -914,7 +941,7 @@ function moduleView() {
   const run = m.run,
     w = m.wait,
     blocked = m.hold || j.hold,
-    fitted = j.start === 'built' || isFitted(s, m)
+    fitted = j.start === 'built' || !isLoose(s, m)
   const evidence = [
     [
       m.screen?.alternative?.instrument || 'RC3563 screen',
@@ -941,13 +968,15 @@ function moduleView() {
 
         finding(
           m.hold?.reason ||
-            (fitted
-              ? 'Fitted module'
-              : m.grade === 'pending'
-                ? m.screen
-                  ? 'Screen recorded'
-                  : 'No screen yet'
-                : m.grade),
+            (pendingPlacement(s, m)
+              ? 'Build sheet entry · placement unconfirmed'
+              : isFitted(s, m)
+                ? 'Fitted module'
+                : m.grade === 'pending'
+                  ? m.screen
+                    ? 'Screen recorded'
+                    : 'No screen yet'
+                  : m.grade),
           [
             m.screen ? m.screen.v + ' V · ' + m.screen.ir + ' mΩ' : 'No current reading',
             decisionReason(m),
@@ -961,9 +990,11 @@ function moduleView() {
               : w
                 ? 'Record or cancel the pending check.'
                 : 'Review the recorded issue.'
-            : fitted
-              ? 'Check the slot record. Record a move to the shelf after removal.'
-              : advice(m, j),
+            : j.start === 'built' || pendingPlacement(s, m)
+              ? 'Check identity against the build sheet.'
+              : fitted
+                ? 'Check the slot record. Record a move to the shelf after removal.'
+                : advice(m, j),
         ),
         j.hold
           ? notice('Pack on hold. Restrict entries to observations and incident reconciliation.', 'bad')
@@ -1150,6 +1181,7 @@ function pack() {
     ),
     j.packId ? btn('Open live slots', 'slots', '', j.packId) : '',
     originalBlocks(),
+    j.hold ? vehicleEvidence() : '',
     !built
       ? row(
           pill(stock.length + ' candidates'),
@@ -1361,7 +1393,7 @@ function form(a, id) {
           'shelf',
         ),
         '<div id="destination">' +
-          input('location', 'Shelf location', isFitted(s, x) ? 'Shelf' : x.location) +
+          input('location', 'Shelf location', isLoose(s, x) ? x.location : '') +
           '</div>',
       )
     case 'assign': {
@@ -1573,7 +1605,7 @@ function form(a, id) {
             )
           : '',
         notice(
-          j.start === 'built' || isFitted(s, x)
+          j.start === 'built' || !isLoose(s, x)
             ? 'Existing record only. No connection to an assembled pack.'
             : [x.id, x.serial, x.location].filter(Boolean).join(' · '),
         ),
@@ -1959,6 +1991,7 @@ function form(a, id) {
           'Record an unresolved fault at any time. Leave faults blank only when no faults were observed.',
         ),
         opt('fault', 'Returning DTCs, details or symptoms'),
+        num('block', 'Confirmed fault block · 1–' + blockCount(j) + ' if known · opens hold', false),
         tick('concern', 'Other unresolved concern', false),
         area('conditions', 'Operating conditions, cooling, temperature, findings and follow-up'),
         area(
@@ -2086,7 +2119,12 @@ function resolveModule(value, serials) {
 }
 function vehicleEvidence() {
   const latest = j.events.findLast((event) => event.action === 'vehicle')
-  return latest ? details('Latest vehicle evidence', info(latest), true) : ''
+  if (!latest) return ''
+  return details(
+    'Latest vehicle evidence',
+    stack(latest.block ? faultPair(latest, true) : '', info(latest)),
+    true,
+  )
 }
 function report() {
   const list = j.actual?.ids || j.plan?.ids || members(s, j).map((x) => x.id)
@@ -2097,11 +2135,11 @@ function report() {
     j.path === 'fast' ? muted(skipped) : '',
     info({
       fault: j.fault,
-      diagnostic: j.diagnostic,
       hold: j.hold,
       review: j.review,
       preinstall: j.qa,
     }),
+    originalBlocks(true),
     vehicleEvidence(),
     layoutChanges(j.actual),
     j.actual
@@ -2688,32 +2726,60 @@ function nextDecision(x) {
 function nextScreen(x) {
   return members(s, j).find(
     (t) =>
-      t.id !== x.id && !isFitted(s, t) && !t.hold && !t.screen && !t.run && !t.wait && t.grade === 'pending',
+      t.id !== x.id && isLoose(s, t) && !t.hold && !t.screen && !t.run && !t.wait && t.grade === 'pending',
   )
 }
-function originalBlocks() {
-  if (!j.diagnostic) return ''
-  const d = j.diagnostic
-  const pairNumbers =
-    d.block && j.review?.direction
-      ? slotOrder(j.size, j.review.blockMap).slice(d.block * 2 - 2, d.block * 2)
-      : []
-  const original = members(s, j).filter(
-    (x) => x.source === d.source && pairNumbers.includes(Number(x.origin)),
-  )
-  return details(
-    'Initial fault record · ' + (d.block ? 'block ' + d.block : 'no confirmed block'),
-    stack(
-      info(d),
-      pairNumbers.length
-        ? muted(
-            'Compare original slots ' +
-              pairNumbers.join(' and ') +
-              '. Check the whole block and sense circuit. This does not identify the cause.',
-          )
-        : '',
-      row(...original.map(openM)),
+function faultPair(record, vehicle = false) {
+  const positions = faultPositions(j, record.block, vehicle ? record : null)
+  const heading = vehicle ? 'Vehicle fault · block ' + record.block : 'Initial fault · block ' + record.block
+  if (!positions.length)
+    return notice(
+      heading +
+        (vehicle
+          ? ' · No current verified layout at the time of this record.'
+          : ' · Confirm the slot direction and block map first.'),
+      'warn',
+    )
+  const voltage = record.volts?.[record.block - 1]
+  const slots = physical(s, j)
+  return stack(
+    h(heading + (voltage == null ? '' : ' · ' + voltage + ' V')),
+    muted(
+      vehicle
+        ? 'Build revision ' + record.layout
+        : j.openingSlots
+          ? 'Positions at job opening · current labels'
+          : 'Opening positions unavailable',
     ),
-    true,
+    ...positions.map(({ slot, id }) => {
+      const x = byId(s, id)
+      const current = byId(s, slots[slot - 1])
+      const change =
+        (current?.id || null) !== id
+          ? 'Now · ' + (current ? current.label + ' · ' + current.id : 'empty')
+          : ''
+      return task(
+        'Slot ' + slot + ' · ' + (x ? x.label + ' · ' + x.id : 'Identity unknown'),
+        [x?.serial, change].filter(Boolean).join(' · '),
+        x ? btn('View ' + x.label, 'module', '', id) : '',
+      )
+    }),
+    muted('Check both module histories and the sense circuit. The block alone cannot identify the cause.'),
+  )
+}
+function originalBlocks(print = false) {
+  const d = j.diagnostic
+  if (!d) return ''
+  const positions = faultPositions(j, d.block)
+  const sourceMatches = members(s, j).filter(
+    (x) =>
+      x.source === d.source && positions.some(({ slot, id }) => slot === Number(x.origin) && id !== x.id),
+  )
+  return stack(
+    d.block ? faultPair(d) : muted('No confirmed fault block'),
+    sourceMatches.length
+      ? details('Other source label matches · check identity', row(...sourceMatches.map(openM)))
+      : '',
+    details('Initial fault record · ' + d.codes, info(d), print || (!j.review && !d.mapping)),
   )
 }

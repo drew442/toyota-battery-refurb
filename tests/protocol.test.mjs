@@ -1,7 +1,14 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { service } from '../app/server.mjs'
-import { reviewStatus, dischargeTrend, protocolStep, suggestOrder } from '../app/domain.mjs'
+import {
+  members,
+  faultPositions,
+  reviewStatus,
+  dischargeTrend,
+  protocolStep,
+  suggestOrder,
+} from '../app/domain.mjs'
 
 // Synthetic phases only. Times are relative to the observed start.
 const at = (minute) => new Date(Date.UTC(2025, 1, 1, 0, minute)).toISOString()
@@ -281,4 +288,108 @@ test('batch link, reviewed vehicle map and suggestions preserve identity, locks 
   const actual = await post({ action: 'actual', job, ids: order, source: 'Simulation', confirm: true })
   assert.deepEqual(actual.packs[0].blockMap, map)
   assert.deepEqual(actual.jobs[0].actual.blockMap, map)
+})
+
+test('fault evidence keeps the opening IDs and the verified vehicle revision distinct', async (t) => {
+  const post = await workshop(t)
+  const job = 'j1'
+  await post({ action: 'job', start: 'built', name: 'Mock build', size: 21, path: 'fast' })
+  await post({
+    action: 'add',
+    job,
+    rows: Array.from({ length: 22 }, (_, i) => ({
+      label: 'S' + i,
+      source: 'Synthetic lot',
+      location: 'Test',
+    })),
+  })
+  const map = Array.from({ length: 21 }, (_, i) => 21 - i)
+  const review = {
+    action: 'review',
+    job,
+    direction: 'Synthetic end',
+    ref: 'Training map',
+    blockMap: map.join(','),
+  }
+  const initial = await post(review)
+  const ids = initial.jobs[0].moduleIds.slice(0, 21)
+  const actual = { action: 'actual', job, ids, confirm: true, source: 'Test' }
+  await post(actual)
+  await post({
+    action: 'job',
+    start: 'fault',
+    packId: 'p1',
+    name: 'Training repair',
+    fault: 'Synthetic symptom',
+    path: 'fast',
+  })
+  const diagnostic = {
+    action: 'diagnostic',
+    job: 'j2',
+    source: 'Other pack text',
+    codes: 'Training',
+    context: 'Simulated',
+    block: 1,
+  }
+  await post({ ...diagnostic, block: 0 }, 400)
+  const before = await post(diagnostic)
+  assert.deepEqual(faultPositions(before.jobs[1], 1), [])
+  await post({ ...review, job: 'j2' })
+  const replaced = ids.with(20, initial.jobs[0].moduleIds[21])
+  await post({ ...actual, ids: replaced, removedLocation: 'Training shelf' })
+  const vehicle = { action: 'vehicle', job, conditions: 'Synthetic', block: 1 }
+  await post({ ...vehicle, block: 11 }, 400)
+  const result = await post(vehicle)
+  const [build, repair] = result.jobs
+  assert(build.hold && !build.followup)
+  assert.deepEqual(faultPositions(repair, 1), [
+    { slot: 21, id: ids[20] },
+    { slot: 20, id: ids[19] },
+  ])
+  const event = build.events.at(-1)
+  assert.equal(event.layout, 2)
+  assert.deepEqual(faultPositions(build, 1, event), [
+    { slot: 21, id: replaced[20] },
+    { slot: 20, id: ids[19] },
+  ])
+  const repeated = await post({ ...vehicle, layout: 1 })
+  const stale = repeated.jobs[0].events.at(-1)
+  assert.equal(stale.layout, null)
+  assert.deepEqual(faultPositions(repeated.jobs[0], 1, stale), [])
+})
+
+test('an unplaced build-sheet entry stays off the shelf across links and deletion until a move', async (t) => {
+  const post = await workshop(t)
+  await post({ action: 'job', start: 'built', path: 'fast', name: 'Training pack', size: 21 })
+  const id = 'm2'
+  const registered = await post({
+    action: 'add',
+    job: 'j1',
+    rows: [{ label: 'Sheet entry', location: 'Synthetic build', source: 'Test' }],
+  })
+  assert.deepEqual(
+    members(registered, registered.shelf).map((m) => m.id),
+    ['m1'],
+  )
+  const screen = {
+    action: 'screen',
+    id,
+    at: at(0),
+    condition: 'clear',
+    v: 7.5,
+    ir: 9,
+    temp: 20,
+    location: 'Test rack',
+    group: 'Test',
+  }
+  await post(screen, 400)
+  await post({ action: 'job', start: 'single', path: 'fast', moduleId: id, name: 'Training investigation' })
+  await post({ ...screen, job: 'j2' }, 400)
+  await post({ action: 'deleteJob', job: 'j1' })
+  await post({ action: 'note', id, note: 'Training record preserved' })
+  await post(screen, 400)
+  await post({ action: 'place', id, packId: 'shelf', location: 'Test rack' })
+  const moved = await post(screen)
+  assert.equal(members(moved, moved.shelf).length, 2)
+  assert.equal(moved.modules[1].screen.ir, 9)
 })

@@ -20,6 +20,20 @@ export const checks = {
 export const packSizes = [20, 21, 28, 30, 32, 34, 38, 40]
 export const blockCount = (j) => Math.floor(j.size / 2)
 export const slotOrder = (size, map) => map || Array.from({ length: size }, (_, i) => i + 1)
+function reportedBlock(j, block) {
+  return block == null || block === '' ? null : integer(block, 'block', 1, blockCount(j))
+}
+export function faultPositions(j, block, vehicle = null) {
+  if (!block) return []
+  const layout = vehicle
+    ? j.versions.find((v) => v.kind === 'actual' && v.rev === vehicle.layout)
+    : j.review || j.diagnostic?.mapping
+  if (!layout?.direction) return []
+  const ids = vehicle ? layout.ids : j.openingSlots
+  return slotOrder(j.size, layout.blockMap)
+    .slice(block * 2 - 2, block * 2)
+    .map((slot) => ({ slot, id: ids?.[slot - 1] || null }))
+}
 function reviewedMap(j, p) {
   if (!p.blockMap) return null
   text(p.ref, 'Vehicle diagram and revision')
@@ -35,10 +49,20 @@ function reviewedMap(j, p) {
 export const packById = (s, id) => s.packs.find((p) => p.id === id)
 export const fittedIn = (s, id) => s.packs.find((p) => p.slots.includes(id))
 export const isFitted = (s, m) => !!fittedIn(s, m.id)
+// Registration from a build sheet establishes identity only. Links and job deletion never move a module.
+export function pendingPlacement(s, m) {
+  const source = s.jobs.find((j) => j.id === m.job) || s.deletedJobs.find((j) => j.id === m.job)
+  return (
+    source?.start === 'built' &&
+    !isFitted(s, m) &&
+    !m.history.some((e) => ['move', 'mapped', 'removed from build'].includes(e.action))
+  )
+}
+export const isLoose = (s, m) => !isFitted(s, m) && !pendingPlacement(s, m)
 export const isBench = (j) => j.id === 'shelf' || j.start === 'single'
 export const context = (s, id) => (id === 'shelf' ? s.shelf : s.jobs.find((j) => j.id === id))
 export const members = (s, j) =>
-  j.id === 'shelf' ? s.modules.filter((m) => !isFitted(s, m)) : j.moduleIds.map((id) => byId(s, id))
+  j.id === 'shelf' ? s.modules.filter((m) => isLoose(s, m)) : j.moduleIds.map((id) => byId(s, id))
 function invalidatePack(s, j, reason) {
   if (!j.packId) return
   for (const other of [...s.jobs, ...s.deletedJobs]) {
@@ -222,7 +246,10 @@ export const inUse = (s) => s.modules.filter((m) => m.run)
 export const selected = (s, j) =>
   members(s, j).filter(
     (m) =>
-      m.grade === 'candidate' && !gaps(m, j).length && (!isFitted(s, m) || fittedIn(s, m.id).id === j.packId),
+      m.grade === 'candidate' &&
+      !pendingPlacement(s, m) &&
+      !gaps(m, j).length &&
+      (!isFitted(s, m) || fittedIn(s, m.id).id === j.packId),
   )
 export const forMap = (s, j) => j.actual?.ids.map((id) => byId(s, id)) ?? []
 export const dueAt = (iso, h) => new Date(Date.parse(iso) + Math.round(3600000 * h)).toISOString()
@@ -346,10 +373,14 @@ export function reviewStatus(wait, time = Date.now()) {
   if (wait.until && time > Date.parse(wait.until)) return 'Window missed'
   return 'Due now'
 }
-export function advice(m, j) {
+export function advice(m, j, state) {
   if (m.hold) return 'Hold · ' + m.hold.reason
   if (m.run) return m.run.finished ? 'Confirm channel vacancy' : 'Check F6 ' + m.run.channel + ' display'
   if (m.wait) return reviewStatus(m.wait) + ' · ' + m.wait.kind
+  if (j.hold) return 'Pack on hold · review the incident record'
+  if (j.start === 'built' || (state && pendingPlacement(state, m)))
+    return 'Check identity against the build sheet'
+  if (state && isFitted(state, m)) return 'Review the fitted module history'
   if (activeProtocol(m)) {
     const step = protocolStep(m, j)
     return 'Record ' + step.phase + ' · cycle ' + step.cycle + ' of ' + step.total
@@ -456,7 +487,11 @@ function scope(s, j, ids) {
   const items = ids.map((id) => byId(s, id))
   must(
     items.every(
-      (m) => m && j.moduleIds.includes(m.id) && (!isFitted(s, m) || fittedIn(s, m.id).id === j.packId),
+      (m) =>
+        m &&
+        j.moduleIds.includes(m.id) &&
+        (j.start === 'built' || !pendingPlacement(s, m)) &&
+        (!isFitted(s, m) || fittedIn(s, m.id).id === j.packId),
     ),
     'Check the job list. Move modules from other packs to the shelf first.',
   )
@@ -527,7 +562,10 @@ export function apply(s, p, now) {
       profile: null,
     }
     must(!s.jobs.some((x) => norm(x.name) === norm(j.name)), 'Choose a unique job name.')
-    if (j.start === 'fault') must(j.fault, 'Enter the fault or symptoms. Record “code unknown” if necessary.')
+    if (j.start === 'fault') {
+      must(j.fault, 'Enter the fault or symptoms. Record “code unknown” if necessary.')
+      j.openingSlots = [...pack.slots]
+    }
     if (/P0AA6|P3009/i.test(j.fault) || p.concern === true)
       problem(j, 'Suspected isolation or safety issue', now)
     if (pack) {
@@ -556,7 +594,7 @@ export function apply(s, p, now) {
     const stock = p.ids.map((id) => byId(s, id))
     must(
       new Set(p.ids).size === p.ids.length &&
-        stock.every((m) => m && !isFitted(s, m) && !j.moduleIds.includes(m.id)),
+        stock.every((m) => m && isLoose(s, m) && !j.moduleIds.includes(m.id)),
       'Select distinct loose modules outside this job.',
     )
     for (const m of stock) {
@@ -584,7 +622,7 @@ export function apply(s, p, now) {
   if (act === 'transfer') {
     const m = byId(s, p.id)
     must(
-      m && m.job !== j.id && !m.run && !m.hold && !m.wait && !activeProtocol(m) && !isFitted(s, m),
+      m && m.job !== j.id && !m.run && !m.hold && !m.wait && !activeProtocol(m) && isLoose(s, m),
       'Only a released, unheld loose module can transfer.',
     )
     const old = context(s, m.job)
@@ -619,7 +657,7 @@ export function apply(s, p, now) {
       reviewHold(j, p)
       break
     case 'diagnostic': {
-      const block = p.block ? integer(p.block, 'block', 1, blockCount(j)) : null
+      const block = reportedBlock(j, p.block)
       const volts = Array.isArray(p.volts) ? p.volts.map((v) => value(v, 'block voltage', 0, 30)) : []
       must(
         [0, blockCount(j)].includes(volts.length),
@@ -654,6 +692,10 @@ export function apply(s, p, now) {
         outcome: p.outcome ? text(p.outcome, 'Findings', 1000) : '',
         reviewer: optional(p.reviewer),
         at: now,
+      }
+      if (j.diagnostic?.block && j.review.direction) {
+        const { direction, blockMap, ref, at } = j.review
+        j.diagnostic.mapping = { direction, blockMap, ref, at }
       }
       dirty(j, 'Service review updated')
       break
@@ -814,22 +856,23 @@ export function apply(s, p, now) {
     }
     case 'vehicle': {
       const fault = optional(p.fault)
+      const block = reportedBlock(j, p.block)
+      p.block = block
+      p.layout = j.actual && !j.actual.stale ? j.actual.rev : null
       const volts = Array.isArray(p.volts) ? p.volts.map((v) => value(v, 'block voltage', 0, 30)) : []
       must(
         [0, blockCount(j)].includes(volts.length),
         'Record all ' + blockCount(j) + ' comparable block readings or leave the group blank.',
       )
       text(p.conditions, 'Conditions and observations', 1000)
-      if (fault || p.concern === true) {
-        problem(j, fault || 'Vehicle check concern', now)
+      if (fault || block || p.concern === true) {
+        problem(j, fault || (block ? 'Reported fault in block ' + block : 'Vehicle check concern'), now)
         dirty(j, 'Vehicle fault')
         j.review = null
       } else {
         must(j.qa && !j.hold && p.confirm === true, 'Document pre-install checks and confirm vehicle review.')
         j.followup = { ...p, volts, at: now }
       }
-      p.layout = j.actual?.rev ?? null
-      if (j.followup) j.followup.layout = p.layout
       break
     }
     case 'note':
@@ -845,7 +888,10 @@ export function apply(s, p, now) {
 
 function moduleAction(s, j, m, act, p, now) {
   const loose = () =>
-    must(j.start !== 'built' && !isFitted(s, m), 'This module is recorded in an assembled pack.')
+    must(
+      j.start !== 'built' && isLoose(s, m),
+      'Check the assembled pack record. Confirm a physical move to the shelf first.',
+    )
   const ready = () => must(!j.hold && !m.hold, 'Resolve the recorded issue first.')
   const idle = () => must(!m.run && !m.wait, 'Reconcile the current channel or pending reading first.')
   const invalidate = () => touch(m, j, act)
@@ -928,7 +974,7 @@ function moduleAction(s, j, m, act, p, now) {
           notes: optional(p.notes),
           ...(external ? { external } : {}),
         }
-        if (!isFitted(s, m)) m.location = text(p.location, 'Physical location')
+        if (isLoose(s, m)) m.location = text(p.location, 'Physical location')
       }
       invalidate()
       break
