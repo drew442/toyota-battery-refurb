@@ -2,6 +2,12 @@
 
 **Start with a bench rehearsal on your phone.** The global inventory and main workflows are implemented. Preserve an existing deployment. Use synthetic data for tests.
 
+## Bench references
+
+Open **References** from the header to keep the workshop open in its original tab. The local page covers NHW20 busbar torque, nominal ratings, F6 limits, a historical cycle example and screening decisions. Source links require internet access. The community figures remain examples because the sources provide no universal grading bands for used modules. Check the applicable vehicle manual, charger firmware and workshop method before applying settings.
+
+Verified with 24 Node 24 tests, Chromium at 360 and 1366 CSS pixels and isolated Compose restart and restore. Physical phone and instrument checks remain open.
+
 ## Current scope
 
 - The shelf supports independent single or batch intake, fast and full paths, screens, comparisons, decisions, two F6 units and due observations. No pack, job or qualification declaration is required for shelf testing.

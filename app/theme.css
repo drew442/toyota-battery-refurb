@@ -772,3 +772,31 @@ main[data-view='module'] .grid .card:first-child {
     margin: 0;
   }
 }
+
+header a {
+  color: white;
+  padding: 0.7rem 0.4rem;
+  text-underline-offset: 0.22em;
+}
+.references nav a {
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  background: var(--ice);
+  font-weight: 680;
+}
+.references section {
+  scroll-margin-top: 1rem;
+}
+.references .cols {
+  align-items: start;
+}
+.references .value {
+  font-size: 1.45rem;
+  color: var(--green);
+  font-weight: 700;
+}
+@media (max-width: 550px) {
+  .references nav {
+    grid-template-columns: 1fr 1fr;
+  }
+}

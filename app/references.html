@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en-AU">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bench references · Module Bench</title>
+    <link rel="stylesheet" href="/theme.css" />
+  </head>
+  <body>
+    <header>
+      <div class="wrap bar"><strong>Module Bench</strong><a href="/">Open workshop</a></div>
+    </header>
+    <main class="wrap stack references">
+      <div>
+        <div class="kicker">Toyota Prius · Gen 2 · NHW20 · NiMH</div>
+        <h1>Bench references</h1>
+        <p>Check the vehicle, module and hardware against the cited edition. Other pack sizes need their own specifications.</p>
+        <nav aria-label="Reference topics">
+          <a href="#torque">Terminal torque</a>
+          <a href="#cycle">Charge &amp; discharge</a>
+          <a href="#screening">Screening</a>
+          <a href="#decisions">Decisions</a>
+        </nav>
+      </div>
+      <div class="cols">
+        <section class="card" id="torque">
+          <div class="kicker">Toyota service specification</div>
+          <h2>Module terminal busbar nuts</h2>
+          <p class="value">5.4 N·m · 48 in·lbf</p>
+          <p>Applies to the retaining nuts for the junction block assembly and No. 2 frame wire at the modules.
+            Check other fasteners separately, including relay and case fixings.</p>
+          <small><a href="https://toyotamanuals.gitlab.io/PZ471-Z01S0-CA/htmlweb/rm/rm1076e/m_05_0696.pdf#page=2">Toyota RM1076E · P3030 · pp. 05-697–698, steps 3–4</a></small>
+        </section>
+        <section class="card">
+          <div class="kicker">Nominal ratings</div>
+          <h2>One six-cell module</h2>
+          <p class="value">7.2 V · 6.5 Ah</p>
+          <p>6,500 mAh original rating. Two modules form a 14.4 V block. The 28 modules form 14 monitored blocks at 201.6 V total. The weakest member limits series capacity.</p>
+          <small><a href="https://techinfo.toyota.com/techInfoPortal/staticcontent/en/techinfo/html/prelogin/docs/priusdisman2nd.pdf">Toyota dismantling guide · HV battery</a> ·
+            <a href="https://www1.eere.energy.gov/vehiclesandfuels/pdfs/program/2004_energy_storage.pdf#page=20">DOE energy storage report · 2004, p. 20 of PDF</a></small>
+        </section>
+      </div>
+      <section class="stack" id="cycle">
+        <h2>Charge &amp; discharge</h2>
+        <div class="cols">
+          <article class="card">
+            <div class="kicker">Community method · historical example</div>
+            <h3>One isolated module</h3>
+            <p class="notice warn">For interpreting prior results only. The source disables a timer and leaves peak sensitivity device-dependent. Keep protections enabled. Use the reviewed method for the actual charger and firmware.</p>
+            <dl>
+              <dt>Sequence</dt><dd>Discharge then charge, 3 cycles</dd>
+              <dt>Discharge</dt><dd>1 A to 6.0 V across the module</dd>
+              <dt>Charge</dt><dd>2 A · 7,000 mAh input ceiling</dd>
+              <dt>Termination</dt><dd>NiMH delta peak · numeric sensitivity unspecified</dd>
+              <dt>Probe cutoff</dt><dd>45 °C in this example only</dd>
+              <dt>Stage delay</dt><dd>5 minutes</dd>
+            </dl>
+            <small><a href="https://attachments.priuschat.com/attachment-files/2022/01/217491_Prius_Traction_battery_repair_summary_Part_1.pdf#page=5">PriusChat repair summary, Part 1 · first charger example, pp. 5–6</a></small>
+          </article>
+          <article class="card">
+            <div class="kicker">HOTA F6 · equipment limits</div>
+            <h3>Per channel</h3>
+            <dl>
+              <dt>NiMH support</dt><dd>1–14 cells · six for this module</dd>
+              <dt>Charge range</dt><dd>0.1–15 A</dd>
+              <dt>Internal discharge</dt><dd>0.1–3 A · 12 W maximum</dd>
+              <dt>Charger ambient</dt><dd>0–40 °C</dd>
+            </dl>
+            <p>Record set and displayed current separately. At 7.2 V the 12 W limit gives a theoretical ceiling of 1.67 A. A steady 0.5 A takes 10 hours to deliver 5 Ah.</p>
+            <p>Check the phase timer, capacity limit, probe, termination units and stop message. A protection stop leaves a partial result.</p>
+            <small><a href="https://4-max.co.uk/pdf/HOTA/HOTA-F6-User%20Manual.pdf#page=5">F6 manual V1.0.5 · PDF pp. 5, 10, 26–27</a></small>
+          </article>
+        </div>
+      </section>
+      <section id="screening" class="stack">
+        <h2>Screening</h2>
+        <p>The cited sources give no universal good, acceptable or bad bands for used modules. Compare readings taken with the same preparation, rest, temperature, current and endpoint. Repeat outliers before grading.</p>
+        <div class="cols">
+          <article class="card">
+            <h3>Rested voltage and temperature</h3>
+            <p>Record V, elapsed rest and module °C. Compare the difference from the group median in mV. A 7.2 V nominal rating gives no precise state of charge. Abnormal heat requires a hold even below the example probe cutoff.</p>
+            <h3>AC resistance · RC3563</h3>
+            <p>Compare 1 kHz readings in mΩ on isolated modules. Use the same range and four-wire contact points. Repeat high or unstable readings after checking contact.</p>
+            <p>The community report describes 10–15 mΩ as good in a DC voltage-drop discussion. Applying that band to AC readings or ECU block values would mix methods.</p>
+            <small><a href="https://raw.githubusercontent.com/ludwich66/RC3563/main/RC3563_Manual_English.pdf">RC3563 manual · §§1–3 and FAQ</a> ·
+              <a href="https://attachments.priuschat.com/attachment-files/2022/01/217491_Prius_Traction_battery_repair_summary_Part_1.pdf#page=2">PriusChat · p. 2</a></small>
+          </article>
+          <article class="card">
+            <h3>Delivered capacity · Ah</h3>
+            <p>Compare completed discharges after matched preparation. An as-found discharge measures remaining charge. Charge input includes losses.</p>
+            <p>One reported mismatch was 0.5–1.5 Ah against peers at 4.5–5.5 Ah. Investigate that gap. The peer range alone cannot qualify a module.</p>
+            <h3>Retention and load response</h3>
+            <p>After charged stabilisation, compare voltage loss over equal intervals. The community report describes under 0.1 V per month after the initial settling period. Post-discharge rebound cannot measure retention.</p>
+            <p>For sag, subtract loaded V from pre-load V at the same measured A and elapsed seconds. A large repeatable drop warrants review.</p>
+            <small><a href="https://attachments.priuschat.com/attachment-files/2022/01/217491_Prius_Traction_battery_repair_summary_Part_1.pdf">PriusChat repair summary, Part 1 · pp. 1–2, 4</a></small>
+          </article>
+        </div>
+      </section>
+      <section id="decisions" class="card">
+        <h2>Decisions</h2>
+        <dl>
+          <dt>Hold</dt><dd>Damage, leakage, swelling, abnormal heat or an unresolved safety concern. Stop routine work and record the incident.</dd>
+          <dt>Retest</dt><dd>Unstable contacts, unexplained outliers, mismatched conditions or an incomplete run. Keep the original result.</dd>
+          <dt>Candidate</dt><dd>Meets the recorded method and intended group criteria. Record the reason and Fast omissions. Full also needs comparable discharge, retention and load evidence.</dd>
+          <dt>Spare or reject</dt><dd>Keep unmatched stock separate. Document a confirmed failure against the method and the reason for exclusion.</dd>
+        </dl>
+        <p>Record insulation separately in MΩ, with both terminal sides, test points and the applicable procedure. A module screen leaves independent pack verification outstanding.</p>
+      </section>
+    </main>
+  </body>
+</html>

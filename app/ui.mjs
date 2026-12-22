@@ -234,6 +234,7 @@ function render() {
     page !== 'home' ? btn('Jobs', 'home', 'line') : '',
     !isShelf() ? btn('Shelf', 'shelf', 'line') : '',
     page !== 'packs' ? btn('Packs', 'packs', 'line') : '',
+    '<a href="/references" target="_blank" rel="noopener">References</a>',
     btn('Refresh', 'refresh', 'line'),
   )
   if (!j) {

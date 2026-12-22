@@ -38,6 +38,16 @@ def run(browser, base, w):
         page.locator("dialog:not([open]), dialog[open] #error:not(:empty)").first.wait_for(state="attached")
         assert not page.locator("dialog").is_visible(), page.locator("#error").inner_text()
 
+    with page.expect_popup() as popup:
+        page.get_by_role("link", name="References").click()
+    guide = popup.value
+    expect(guide.get_by_role("heading", name="Bench references")).to_be_visible()
+    for value in ["5.4 N·m", "7,000 mAh", "1 kHz", "45 °C", "6.5 Ah"]:
+        expect(guide.get_by_text(value, exact=False).first).to_be_visible()
+    guide.get_by_role("link", name="Screening", exact=True).click()
+    expect(guide.locator("#screening")).to_be_in_viewport()
+    assert guide.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    guide.close()
     click("New job")
     page.check('[name=start][value=stock]')
     page.check('[name=path][value=fast]')

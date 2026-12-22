@@ -8,6 +8,7 @@ import { snapshot } from '../scripts/store.mjs'
 
 const assets = new Map([
   ['/', 'index.html'],
+  ['/references', 'references.html'],
   ['/ui.mjs', 'ui.mjs'],
   ['/qr.mjs', 'qr.mjs'],
   ['/vendor/jsQR.js', 'vendor/jsQR.js'],
