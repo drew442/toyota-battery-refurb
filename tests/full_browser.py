@@ -64,6 +64,69 @@ def reminders(browser, base, width, end):
     ctx.close()
 
 
+def clock_change(browser, base, width):
+    """Both observations say 02:15, but Sydney clocks moved back in between."""
+    page = browser.new_page(**viewport(width, 760), timezone_id="Australia/Sydney")
+    page.set_default_timeout(4000)
+    page.goto(base)
+
+    def click(name):
+        page.get_by_role("button", name=name, exact=True).first.click()
+
+    def fill(**fields):
+        for name, value in fields.items():
+            page.fill(f'#entry [name="{name}"]', str(value))
+
+    def save():
+        with page.expect_response(base + "/api/action") as response:
+            click("Save record")
+        assert response.value.ok, response.value.text()
+        expect(page.locator("dialog")).to_be_hidden()
+
+    click("Add one or scan QR")
+    save()
+    click("Record screen")
+    page.select_option("[name=condition]", "clear")
+    fill(at="2024-10-06T02:15", v=7.6, ir=8, temp=22, group="Fictional method")
+    expect(page.locator("#entry")).to_contain_text("Clock skipped", timeout=1000)
+    assert not page.locator("#entry").evaluate("f => f.checkValidity()")
+    fill(at="2025-04-06T01:30")
+    expect(page.locator("#timeChoice")).to_have_count(0)
+    save()
+    click("Change path")
+    page.select_option("[name=path]", "full")
+    save()
+    click("Retention")
+    repeated = "2025-04-06T02:15"
+    first, second = "2025-04-05T15:15:00.000Z", "2025-04-05T16:15:00.000Z"
+    fill(at=repeated, v=7.8, temp=23, hours=1, group="Fictional storage")
+    choice = page.locator("#timeChoice")
+    expect(choice).to_have_value("")
+    expect(choice).to_contain_text("UTC+11:00")
+    expect(choice).to_contain_text("UTC+10:00")
+    assert not page.locator("#entry").evaluate("f => f.checkValidity()")
+    choice.select_option(first)
+    save()
+    page.reload()
+    expect(page.locator("main")).to_contain_text("second occurrence")
+    click("Record reading")
+    fill(at=repeated, v=7.7, temp=22)
+    choice.select_option(first)
+    expect(page.locator("#reviewPreview")).to_contain_text("Early")
+    page.check("[name=confirm]")
+    choice.select_option(second)
+    expect(page.locator("[name=confirm]")).not_to_be_checked()
+    expect(page.locator("#reviewPreview")).to_contain_text("Within")
+    page.check("[name=confirm]")
+    save()
+    result = page.request.get(base + "/api/state").json()["state"]["modules"][0]
+    assert not result["hold"]
+    assert result["retention"]["start"] == first
+    assert result["retention"]["end"] == result["retention"]["due"] == second
+    page.close()
+    print(f"OK {width} px · skipped hour blocked and both Sydney 02:15 observations retained")
+
+
 def full(browser, base, width, missed=False):
     context = browser.new_context(**viewport(width, 850), timezone_id="Australia/Sydney")
     page = context.new_page()
@@ -241,5 +304,6 @@ def full(browser, base, width, missed=False):
 
 
 if __name__ == "__main__":
+    run(clock_change)
     run(lambda browser, base, width: full(browser, base, width, missed=True))
     run(full)

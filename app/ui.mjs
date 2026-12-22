@@ -62,12 +62,20 @@ const task = (label, sub, action, cls = '') =>
   `<div class="task ${cls}"><div><strong>${esc(label)}</strong><small>${esc(sub)}</small></div>${action}</div>`
 const details = (t, v, open = false) =>
   `<details ${open ? 'open' : ''}><summary>${esc(t)}</summary>${v}</details>`
-const dt = (v) =>
-  new Date(v).toLocaleString('en-AU', {
-    timeZone: 'Australia/Sydney',
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
+const sydneyClock = new Intl.DateTimeFormat('en-AU', {
+  timeZone: 'Australia/Sydney',
+  dateStyle: 'medium',
+  timeStyle: 'short',
+})
+function dt(v) {
+  const time = new Date(v).getTime()
+  if (!Number.isFinite(time)) return 'Unknown time'
+  const label = sydneyClock.format(time)
+  // Sydney repeats one hour when daylight saving ends.
+  if (label === sydneyClock.format(time - 3600000)) return label + ' · second occurrence'
+  if (label === sydneyClock.format(time + 3600000)) return label + ' · first occurrence'
+  return label
+}
 const diff = (a, b) => ((Date.parse(b) - Date.parse(a)) / 3600000).toFixed(2) + ' h'
 const info = (obj) =>
   '<dl>' +
@@ -1532,10 +1540,52 @@ function draftKey(edit) {
   }[edit.action]
   return JSON.stringify(['bench-draft', j?.id, edit.action, edit.id, scope])
 }
-function previewReview() {
+// A local time may occur twice, once, or never. Test the offsets either side
+// of the date against the device clock instead of normalising the entry.
+function deviceTimes(value) {
+  const wall = Date.parse(value + 'Z')
+  if (!Number.isFinite(wall)) return []
+  const offsets = new Set([-1, 0, 1].map((day) => new Date(wall + day * 86400000).getTimezoneOffset()))
+  return [...offsets]
+    .map((offset) => new Date(wall + offset * 60000))
+    .filter((date) => date.getTime() - date.getTimezoneOffset() * 60000 === wall)
+    .sort((a, b) => a - b)
+}
+function updateTimeChoice() {
   const input = $('#entry [name=at]')
+  if (!input) return
+  $('#timeHelp')?.remove()
+  input.setCustomValidity('')
+  if (!input.value) return
+  const times = deviceTimes(input.value)
+  if (times.length === 1) return
+  const help = document.createElement('div')
+  help.id = 'timeHelp'
+  input.closest('label').after(help)
+  if (!times.length) {
+    help.className = 'notice warn'
+    help.textContent = 'Clock skipped this local time. Check the recorded time.'
+    input.setCustomValidity(help.textContent)
+    return
+  }
+  help.innerHTML =
+    '<label>Clock repeated · which time?<select required id="timeChoice"><option value="">Choose…</option></select></label>'
+  times.forEach((time, index) => {
+    const minutes = -time.getTimezoneOffset()
+    const pad = (n) => String(n).padStart(2, '0')
+    const offset =
+      (minutes < 0 ? '-' : '+') + pad(Math.floor(Math.abs(minutes) / 60)) + ':' + pad(Math.abs(minutes) % 60)
+    $('#timeChoice').add(new Option((index ? 'Second' : 'First') + ' · UTC' + offset, time.toISOString()))
+  })
+}
+function observationTime(value) {
+  const times = deviceTimes(value)
+  if (times.length === 1) return times[0]
+  return times.find((time) => time.toISOString() === $('#timeChoice')?.value)
+}
+function previewReview() {
   const status = $('#reviewPreview')
-  const time = Date.parse(input.value)
+  const time = observationTime($('#entry [name=at]').value)?.getTime()
   const window = byId(s, editing.id).wait
   const valid = Number.isFinite(time) && time >= Date.parse(window.start)
   const timing = valid && reviewStatus(window, time)
@@ -1618,6 +1668,7 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   }
   if (action) restoreDraft(editing)
   if (action === 'plan') updateSelection()
+  updateTimeChoice()
   if (action === 'recheck') previewReview()
   if (action === 'actual') showScanSlot($('#entry'))
   if (!modal.open) modal.showModal()
@@ -2618,6 +2669,7 @@ document.addEventListener('click', async (e) => {
         return
       }
       if (editing.action === 'qa') checkProgress()
+      updateTimeChoice()
       if (editing.action === 'recheck') previewReview()
       if (editing.action === 'actual') {
         showScanSlot(form)
@@ -2862,7 +2914,8 @@ document.addEventListener('change', async (e) => {
 document.addEventListener('input', (e) => {
   const field = e.target
   if (field.form?.id === 'entry' && editing?.action === 'qa' && field.type === 'checkbox') checkProgress()
-  if (field.name === 'at' && editing?.action === 'recheck') {
+  if (field.name === 'at') updateTimeChoice()
+  if ((field.name === 'at' || field.id === 'timeChoice') && editing?.action === 'recheck') {
     field.form.elements.confirm.checked = false
     previewReview()
   }
@@ -2969,7 +3022,11 @@ document.addEventListener('submit', async (e) => {
     if (edit.action === 'linkTo') Object.assign(command, { action: 'link', job: data.targetJob })
     if (['deleteJob', 'restoreJob'].includes(edit.action))
       Object.assign(command, { job: edit.id, id: undefined })
-    if (data.at) command.at = new Date(data.at).toISOString()
+    if (data.at) {
+      const time = observationTime(data.at)
+      if (!time) throw Error('Check the local time and choose its occurrence.')
+      command.at = time.toISOString()
+    }
     if (edit.action === 'single') {
       command.action = 'add'
       command.rows = [data]

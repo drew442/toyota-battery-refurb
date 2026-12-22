@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { openStore, verify, csv } from '../app/store.mjs'
 import { snapshot, restore } from '../scripts/store.mjs'
 import { service } from '../app/server.mjs'
-import { pair, gaps, channels, dueAt, selected } from '../app/domain.mjs'
+import { pair, gaps, channels, dueAt, selected, reviewStatus } from '../app/domain.mjs'
 
 const at = '2026-05-01T00:00:00.000Z'
 const job = {
@@ -481,4 +481,64 @@ test('a method revision cannot rewrite an occupied slot or turn a time estimate 
   assert.throws(() => save(resolve, 'm1'))
   save(release, 'm1')
   assert.ok(first().hold)
+})
+
+test('a released shelf reading stays due across Sydney clock change, channel reuse and restart', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'bench-clock-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'workshop.sqlite')
+  const db = openStore(file)
+  const post = (command) =>
+    db.save({
+      version: db.state().version,
+      token: crypto.randomUUID(),
+      command: { job: 'shelf', ...command },
+    })
+  const phase = { ...start, at: '2025-04-05T16:15:00+11:00' }
+  const endpoint = '2025-04-06T02:15:00+11:00'
+  const due = '2025-04-06T02:15:00+10:00'
+  try {
+    post({ action: 'add', rows: rows(9) })
+    post(profile)
+    for (const id of ids(9)) post({ ...screen, id, at: '2025-04-05T15:15:00+11:00' })
+    channels.forEach((channel, i) => post({ ...phase, channel, id: 'm' + (i + 1) }))
+    assert.throws(() => post({ ...phase, id: 'm9' }), /occupied/)
+    assert.throws(() => post({ ...phase, id: 'm1', channel: 'B4' }), /Reconcile/)
+    post({ ...end, id: 'm1', at: endpoint, hours: 1 })
+    const replacement = { ...phase, id: 'm9', at: '2025-04-06T02:16:00+11:00' }
+    assert.throws(() => post(replacement), /occupied/)
+    post({ ...release, id: 'm1' })
+    post(replacement)
+  } finally {
+    db.close()
+  }
+  const server = service(file)
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/'
+  const { state } = await (await fetch(url + 'state')).json()
+  const original = state.modules[0]
+  assert.equal(original.location, 'R2')
+  assert.equal(original.run, null)
+  assert.equal(original.wait.due, new Date(due).toISOString())
+  assert.equal(reviewStatus(original.wait, Date.parse(endpoint)), 'Scheduled')
+  assert.equal(reviewStatus(original.wait), 'Due now')
+  assert.equal(state.modules.filter((item) => item.run).length, 8)
+  assert.equal(state.modules[8].run.channel, 'A1')
+  const record = async (time) =>
+    fetch(url + 'action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workshop': '1' },
+      body: JSON.stringify({
+        version: state.version,
+        token: crypto.randomUUID(),
+        command: { action: 'recheck', job: 'shelf', id: 'm1', at: time, v: 7.2, temp: 21, confirm: true },
+      }),
+    })
+  assert.equal((await record('2025-04-06T02:15:00')).status, 400)
+  const response = await record(due)
+  assert.equal(response.status, 200)
+  const saved = (await response.json()).state.modules
+  assert(!saved[0].wait && !saved[0].hold)
+  assert.deepEqual(saved[8].run, state.modules[8].run)
 })

@@ -57,6 +57,8 @@ A quick result is most useful with traceable, compatible stock and a correctly d
 
 ## 5. Record an F6 session
 
+**Clock changes.** Use the device’s local time when entering observations. When an hour repeats, choose **First** or **Second** using the recorded UTC offset. Check it again when restoring a draft. A skipped time needs correction. Sydney reminders identify the occurrence when the same time appears twice.
+
 Use **F6 bench → Save bench method**. In **Guide repeated cycles**, select the phase order and count from the method. Enter both review times in minutes if a common review window applies after every phase. Leave the sequence manual for other methods. Record your workshop test, a specific community procedure or the relevant manual. Use **Reuse method** to copy that revision into a different job. See [instrument reference](EVIDENCE.md). The software can store the method and prompt for a record. It cannot validate its electrical safety.
 
 1. Record the F6 units and firmware, channel permissions, supply and input limits, cell count and chemistry, phase order, charge and discharge settings, termination method and units, protective limits by phase, rest windows, restraint, cooling, supervision, stop rules and comparison criteria. Keep protections enabled. Do not make a live method from a historical example.
