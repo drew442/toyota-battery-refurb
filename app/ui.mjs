@@ -121,7 +121,8 @@ let s,
   page = 'home',
   toastTimer
 const practice = location.pathname === '/practice'
-let practiceId
+let practiceId, exercise
+const sheetLink = '<a href="/practice/sheet" target="_blank" rel="noopener">Open Trial A sheet</a>'
 function scopedStorage(storage) {
   if (!practice) return storage
   const scoped = (name) => 'practice/' + practiceId + '/' + name
@@ -235,6 +236,7 @@ async function refresh(initial = false) {
   if (practice && !result.practice) throw Error('Cannot open practice. Reload the page.')
   if (practice && practiceId && result.practice !== practiceId) return location.reload()
   practiceId = result.practice
+  exercise = result.exercise
   if (practice && initial) {
     for (const name of Object.keys(sessionStorage)) {
       if (name.startsWith('practice/') && !name.startsWith('practice/' + practiceId + '/'))
@@ -390,8 +392,14 @@ function home() {
       '</div>',
     practice
       ? stack(
-          muted('Use fictional records. All practice tabs share this session until the server restarts.'),
-          btn('Start over', 'restartPractice', 'text'),
+          muted('Shared practice session · cleared on restart. No equipment needed.'),
+          s.version === 0
+            ? row(
+                btn('Try a missed check', 'exercise', '', 'missed'),
+                btn('Try slot verification', 'exercise', '', 'slots'),
+                sheetLink,
+              )
+            : row(exercise === 'slots' ? sheetLink : '', btn('Start over', 'restartPractice', 'text')),
         )
       : '<a href="/practice">Practise with fictional records</a>',
     cols(
@@ -1073,6 +1081,11 @@ function moduleActions(x, fitted) {
 
   return stack(row(...actions), tests && !test ? details('More tests', tests) : tests)
 }
+function missedTrial(x) {
+  if (exercise !== 'missed' || x?.id !== 'm1') return false
+  const end = x.history.find((event) => event.action === 'end')
+  return end && (x.run?.ended === end.details.at || x.wait?.start === end.details.at)
+}
 function moduleView() {
   const run = m.run,
     w = m.wait,
@@ -1102,38 +1115,43 @@ function moduleView() {
         `<h1>${esc(m.label)}</h1>`,
         muted([m.serial, m.location, paths[j.path]].filter(Boolean).join(' · ')),
 
-        finding(
-          m.hold?.reason ||
-            (pendingPlacement(s, m)
-              ? 'Build sheet entry · placement unconfirmed'
-              : isFitted(s, m)
-                ? 'Fitted module'
-                : m.grade === 'pending'
-                  ? m.screen
-                    ? 'Screen recorded'
-                    : 'No screen yet'
-                  : gradeText(m)),
-          [
-            m.screen ? m.screen.v + ' V · ' + m.screen.ir + ' mΩ' : 'No current reading',
-            decisionReason(m),
-            unknowns(m).length ? 'Unknown · ' + unknowns(m).join(', ') : '',
-          ]
-            .filter(Boolean)
-            .join(' · '),
-          m.hold
-            ? run
-              ? 'Reconcile F6 ' + run.channel
-              : w
-                ? 'Record or cancel the pending check.'
-                : 'Review the recorded issue.'
-            : j.start === 'built' || pendingPlacement(s, m)
-              ? 'Check identity against the build sheet.'
-              : fitted
-                ? 'Check the slot record. Record a move to the shelf after removal.'
-                : advice(m, j),
-        ),
+        (run || w) && !m.hold
+          ? ''
+          : finding(
+              m.hold?.reason ||
+                (pendingPlacement(s, m)
+                  ? 'Build sheet entry · placement unconfirmed'
+                  : isFitted(s, m)
+                    ? 'Fitted module'
+                    : m.grade === 'pending'
+                      ? m.screen
+                        ? 'Screen recorded'
+                        : 'No screen yet'
+                      : gradeText(m)),
+              [
+                m.screen ? m.screen.v + ' V · ' + m.screen.ir + ' mΩ' : 'No current reading',
+                decisionReason(m),
+                unknowns(m).length ? 'Unknown · ' + unknowns(m).join(', ') : '',
+              ]
+                .filter(Boolean)
+                .join(' · '),
+              m.hold
+                ? run
+                  ? 'Reconcile F6 ' + run.channel
+                  : w
+                    ? 'Record or cancel the pending check.'
+                    : 'Review the recorded issue.'
+                : j.start === 'built' || pendingPlacement(s, m)
+                  ? 'Check identity against the build sheet.'
+                  : fitted
+                    ? 'Check the slot record. Record a move to the shelf after removal.'
+                    : advice(m, j),
+            ),
         j.hold
           ? notice('Pack on hold. Restrict entries to observations and incident reconciliation.', 'bad')
+          : '',
+        exercise === 'missed' && m.id === 'm1' && m.hold && m.history.at(-1).action === 'recheck'
+          ? notice('Trial · the late reading stays in history. Record the recheck.', 'warn')
           : '',
         m.hold && !run && !w ? stack(btn('Record recheck', 'resolve', '', m.id)) : '',
         run
@@ -1155,11 +1173,13 @@ function moduleView() {
                   (run.finished ? ' End reported.' : ' Confirm equipment status in person.'),
                 'warn',
               ),
-              details('Frozen settings', info(run.profile)),
               row(
                 !run.finished ? primary('Record phase end', 'end', m.id) : '',
-                run.finished || blocked ? btn('Confirm vacancy', 'release', '', m.id) : '',
+                run.finished || blocked
+                  ? btn('Confirm vacancy', 'release', run.finished ? 'primary' : '', m.id)
+                  : '',
               ),
+              details('Frozen settings', info(run.profile)),
             )
           : '',
         w
@@ -1357,12 +1377,28 @@ function candidateGroups(groups, differences) {
     ),
   )
 }
+function trialSheet() {
+  if (exercise !== 'slots' || j.id !== 'j1') return ''
+  if (!j.actual || j.actual.stale) return row(sheetLink, muted('Use the sheet to record the actual order.'))
+  const changed = j.actual.ids.flatMap((id, i) => {
+    const slot = i + 1
+    const number = slot === 3 ? 18 : slot === 18 ? 3 : slot
+    return byId(s, id).serial === '000SIM-' + String(number).padStart(2, '0') ? [] : [slot]
+  })
+  return changed.length
+    ? stack(
+        notice('Trial A · recheck slots ' + changed.join(', '), 'warn'),
+        row(sheetLink, page === 'pack' ? '' : btn('Review order on pack', 'pack')),
+      )
+    : notice('Trial A · all 20 serials match the sheet. Pack checks are separate.')
+}
 function pack() {
   const stock = selected(s, j),
     { groups, largest, differences } = comparisonGroups(stock, j),
     built = j.start === 'built'
   return stack(
     h(built ? 'Assembled pack' : 'Pack planning'),
+    trialSheet(),
     notice(
       dimensions(j) +
         ' · ' +
@@ -1414,6 +1450,7 @@ function quality() {
   const issue = fittedIssue(s, j)
   return stack(
     h('Verification record'),
+    trialSheet(),
     !j.review
       ? notice('Record the exact procedure, scope and verified mapping first.', 'warn')
       : details('Service review', info(j.review)),
@@ -1527,6 +1564,20 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   <form class="stack" id="entry">${fields}<div id="error" role="alert"></div>${action ? `<button class="primary">${esc(submit)}</button>` : ''}</form>`
   if (practice) {
     const hint = {
+      ...(missedTrial(byId(s, id))
+        ? {
+            release: 'Fictional log · B3 is vacant and Demo 01 is on Rack A.',
+            recheck: 'Fictional observation now · 7.5 V and 22 °C. Leave timing unchecked.',
+          }
+        : {}),
+      ...(exercise === 'missed' && id === 'm1' && byId(s, id)?.history.at(-1)?.action === 'recheck'
+        ? { resolve: 'Fictional review · missed window documented, previous result withdrawn.' }
+        : {}),
+      ...(exercise === 'slots' && j?.id === 'j1'
+        ? {
+            qa: 'Use only fictional evidence. Leave any check you cannot document open.',
+          }
+        : {}),
       single: 'Try the proposed label. Record a made-up location such as Rack A.',
       screen:
         'Fictional example · no concern, 7.6 V, 8 mΩ, 22 °C, group Trial. These are sample observations only.',
@@ -1535,6 +1586,11 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
       review: 'Use a fictional diagram. Try “Slot 1 at marker A, count towards B”.',
       add: 'Try Fill to create numbered labels, then enter a fictional location.',
     }[action]
+    if (exercise === 'slots' && j?.id === 'j1' && action === 'actual')
+      $('#entry').insertAdjacentHTML(
+        'afterbegin',
+        row(sheetLink, muted('Scan or type each serial. Reference · Trial A.')),
+      )
     if (hint) $('#entry').insertAdjacentHTML('afterbegin', notice(hint, 'warn'))
   }
   if (['screen', 'decision', 'add', 'recheck', 'qa'].includes(action)) {
@@ -2477,6 +2533,26 @@ document.addEventListener('click', async (e) => {
   if (saving) return
   const { go: a, id } = button.dataset
   try {
+    if (practice && a === 'exercise') {
+      saving = true
+      try {
+        const result = await (
+          await api('exercise', {
+            method: 'POST',
+            body: JSON.stringify({ practice: practiceId, version: s.version, exercise: id }),
+          })
+        ).json()
+        s = result.state
+        exercise = result.exercise
+        if (exercise === 'slots') {
+          j = s.jobs[0]
+          go('pack')
+        } else go('module', s.modules[0].id)
+      } finally {
+        saving = false
+      }
+      return
+    }
     if (practice && a === 'restartPractice') {
       if (!confirm('Clear fictional records for all practice tabs and start over?')) return
       await api('restart', {

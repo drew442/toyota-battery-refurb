@@ -19,6 +19,8 @@ Check `docker compose logs --tail 100 bench` on failure. Keep real records in th
 
 Open [Practice](http://localhost:8787/practice) or use the same path on the private HTTPS host. All practice tabs and devices on this service share one in-memory SQLite database. A container restart or confirmed **Jobs → Start over** clears the session. A stale practice tab must reload. The same access and origin checks apply to both workspaces. Practice has no database, JSON or CSV downloads. Printed practice reports are marked fictional. Use only synthetic records, including QR codes.
 
+For a phone rehearsal, open [Trial A](http://localhost:8787/practice/sheet) on the desktop. This printable sheet contains fictional serials only. On the phone use the private HTTPS address with `/practice`. Select **Try slot verification** in an empty practice session. The exercises cannot overwrite an existing session. Check with anyone using Practice before choosing **Start over**. Never use the fictional labels in the live workshop.
+
 ## Phone access
 
 Loopback is local to each device. Opening localhost on a phone will not reach the computer. Keep the published port on 127.0.0.1. Use a private HTTPS reverse proxy with access limited to the operator. Do not forward this service to the public internet.

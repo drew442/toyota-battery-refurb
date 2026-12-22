@@ -48,6 +48,36 @@ test('practice uses its own store, checks session and revision, and cannot expor
   await request('/practice/api/action', 'practice', demo, 410)
   const after = await request('/practice/api/state', 'practice')
   assert.deepEqual(after.state, initial.state)
+  const exercise = { practice: after.practice, version: 0, exercise: 'slots' }
+  await request('/api/exercise', '1', exercise, 404)
+  await request('/practice/api/exercise', '1', exercise, 403)
+  await request('/practice/api/exercise', 'practice', { ...exercise, practice: initial.practice }, 410)
+  await request('/practice/api/exercise', 'practice', { ...exercise, exercise: 'unknown' }, 400)
+  const sheet = await request('/practice/api/exercise', 'practice', exercise)
+  assert.equal(sheet.state.modules.length, 20)
+  assert.equal(sheet.state.jobs[0].actual, null)
+  assert(sheet.state.packs[0].slots.every((slot) => slot === null))
+  assert(sheet.state.modules.every((m) => !m.screen))
+  await request('/practice/api/exercise', 'practice', exercise, 409)
+  await request(
+    '/practice/api/exercise',
+    'practice',
+    { ...exercise, version: sheet.state.version, exercise: 'missed' },
+    409,
+  )
+  assert.deepEqual(await request('/practice/api/state', 'practice'), sheet)
+  const clean = await request('/practice/api/restart', 'practice', {
+    practice: sheet.practice,
+    version: sheet.state.version,
+  })
+  const late = await request('/practice/api/exercise', 'practice', {
+    practice: clean.practice,
+    version: 0,
+    exercise: 'missed',
+  })
+  assert.equal(late.state.modules[0].run.finished, true)
+  assert(Date.parse(late.state.modules[0].wait.until) < Date.now())
+  assert.equal(late.state.modules[0].hold, null)
   assert.deepEqual((await request('/api/state', '1')).state, live.state)
 })
 

@@ -1,6 +1,6 @@
 # Current work
 
-**Next check — first use on a physical phone.** Open **/practice** on a private HTTPS route with fictional labels. Preserve the running workshop.
+**Next check — first use on a physical phone.** Open **/practice** on a private HTTPS route. Use **Try a missed check** and **Try slot verification** with **/practice/sheet** on the desktop. Preserve the running workshop.
 
 ## Bench references
 
@@ -31,6 +31,7 @@ The reference page opens in its own tab. Physical phone and instrument checks re
 - The pack count uses the largest comparable candidate group. The 28-slot HTTP exercise showed 27 matching screens and a single different AC frequency. Chromium showed 20 matching candidates for 21 slots, linked one matching donor and saved an explicitly selected group without moving live slots. A separate 23-candidate exercise used Select all and removed two.
 - New decision events keep the path, readings, omissions and same-group comparison at the time of the decision. Chromium showed the saved three-module comparison after the live group shrank to two. Switching to Full flagged the missing evidence. Older decisions keep their original history without reconstructed medians.
 - The touch-browser practice exercise recorded a module decision and a pack fault, reset the practice database and recovered the separate workshop draft. HTTP tests rejected stale practice sessions and cross-workspace writes. The same private host, origin and access key checks applied to both workspaces.
+- The two optional exercises start only in empty Practice. Both touch widths resumed the fictional phase, logged a missed check and recorded a recheck. Chromium decoded all 20 Trial A QR codes and entered the first via QR photo. A wrong order identified slots 3 and 18. Correcting the order left separate verification open. The sheet printed to a one-page A4 PDF in Chromium. Physical print and camera use remain untested.
 - Isolated Compose in WSL passed recreation and clean restore. The same fictional serial existed independently in both spaces. Recreation cleared practice and kept the workshop snapshot. The normal service was already healthy. No operator volume was used for the rehearsal. These additions use the existing SQLite schema.
 - Existing repair jobs lack a snapshot of the opening slots. A source label match is only a lead. Build sheet registrations without a recorded placement or move are listed separately from loose stock, including old records.
 - A physical phone and a first-time operator remain untested. The running service had no configured private hostname during this check. Observe intake, the return from a saved phase, actual slot confirmation and recovery from a missed check before claiming physical acceptance.

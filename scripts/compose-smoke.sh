@@ -55,7 +55,15 @@ assert.equal(data.state.packs.length,0)
 const fresh = await (await fetch('http://127.0.0.1:8080/practice/api/state',{headers:{'X-Workshop':'practice'}})).json()
 assert.equal(fresh.state.version,0)
 assert.deepEqual(fresh.state.modules,[])
-console.log('Practice cleared independently of the persisted workshop.')
+const training = 'http://127.0.0.1:8080/practice/api/'
+const result = await fetch(training+'exercise',{method:'POST',
+  headers:{'X-Workshop':'practice','Content-Type':'application/json'},
+  body:JSON.stringify({practice:fresh.practice,version:0,exercise:'slots'})})
+assert.equal(result.status,200)
+assert.equal((await result.json()).state.modules.length,20)
+assert.equal((await fetch('http://127.0.0.1:8080/practice/sheet')).status,200)
+assert.deepEqual((await (await fetch('http://127.0.0.1:8080/api/state')).json()).state,data.state)
+console.log('Practice cleared and loaded a new exercise independently of the persisted workshop.')
 NODE
 stack exec -T bench node scripts/store.mjs backup /tmp/sample.sqlite
 # Round-trip through the host. Container /tmp is a tmpfs that Compose cp can miss.

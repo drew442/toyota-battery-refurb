@@ -21,7 +21,7 @@ Open [Module Bench](http://localhost:8787). If already cloned, run the last two 
 
 ## First visit
 
-Open [Practice](http://localhost:8787/practice) for a fictional module or pack fault. The amber strip marks the practice workspace. It uses a separate temporary database. Choose **Exit practice** before recording workshop observations.
+Open [Practice](http://localhost:8787/practice) for a fictional module, pack fault, missed observation or slot check. Use the [Trial A QR sheet](http://localhost:8787/practice/sheet) on paper or a second screen for the slot check. The amber strip marks the practice workspace. It uses a separate temporary database. Choose **Exit practice** before recording workshop observations.
 
 ## Pick your starting point
 

@@ -4,11 +4,15 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID, timingSafeEqual } from 'node:crypto'
 import { csv, digest, location, openStore } from './store.mjs'
+import { exerciseStore } from './practice.mjs'
 import { snapshot } from '../scripts/store.mjs'
 
 const assets = new Map([
   ['/', 'index.html'],
   ['/practice', 'index.html'],
+  ['/practice/sheet', 'practice-sheet.html'],
+  ['/practice-sheet.css', 'practice-sheet.css'],
+  ['/practice-sheet.mjs', 'practice-sheet.mjs'],
   ['/references', 'references.html'],
   ['/ui.mjs', 'ui.mjs'],
   ['/qr.mjs', 'qr.mjs'],
@@ -45,6 +49,11 @@ export function service(path = location()) {
     training?.store.close()
     training = next
   }
+  const practiceState = () => ({
+    practice: training.id,
+    exercise: training.exercise,
+    state: training.store.state(),
+  })
   const server = createServer(async (req, res) => {
     const send = (code, body, type = 'application/json') => {
       res.writeHead(code, { 'Content-Type': type + (type.startsWith('text') ? '; charset=utf-8' : '') })
@@ -84,9 +93,9 @@ export function service(path = location()) {
           return send(403, { error: 'Open the practice workspace.' })
         if (req.method === 'GET' && url === '/api/state') {
           if (!training) freshPractice()
-          return send(200, { practice: training.id, state: training.store.state() })
+          return send(200, practiceState())
         }
-        if (req.method !== 'POST' || !['/api/action', '/api/restart'].includes(url))
+        if (req.method !== 'POST' || !['/api/action', '/api/restart', '/api/exercise'].includes(url))
           return send(404, { error: 'Practice records cannot be exported.' })
       } else if (req.headers['x-workshop'] === 'practice') {
         return send(403, { error: 'Practice is separate from workshop records.' })
@@ -110,7 +119,7 @@ export function service(path = location()) {
           }
         }
       }
-      if (req.method === 'POST' && (url === '/api/action' || (practice && url === '/api/restart'))) {
+      if (req.method === 'POST' && (url === '/api/action' || practice)) {
         if (
           req.headers['content-type'] !== 'application/json' ||
           req.headers['x-workshop'] !== (practice ? 'practice' : '1')
@@ -130,6 +139,15 @@ export function service(path = location()) {
           }
           if (!training || input.practice !== training.id)
             return send(410, { error: 'Practice restarted. Reload to open the new session.' })
+          if (url === '/api/exercise') {
+            if (input.version !== 0 || training.store.state().version !== 0)
+              return send(409, { error: 'Practice already has records. Refresh to continue.' })
+            const next = exerciseStore(input.exercise)
+            training.store.close()
+            training.store = next
+            training.exercise = input.exercise
+            return send(200, practiceState())
+          }
           if (url === '/api/restart') {
             if (input.version !== training.store.state().version)
               return send(409, { error: 'Practice changed. Refresh before starting over.' })

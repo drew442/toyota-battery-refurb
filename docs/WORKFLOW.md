@@ -8,7 +8,9 @@ Choose **Practise with fictional records** from Jobs. Check for the amber Practi
 
 - **Try one module**. Save a made-up identity. Choose **Record screen** and type the fictional observations shown in the form. Choose **Record decision** and explain what still needs checking. Find the result and omissions in **Records → Print report**.
 - **Try a pack fault**. Create the fictional job, record the scan context and a confirmed block. Open **Record review** and describe the fictional numbering. Without a slot record the two identities stay unknown.
-- **Jobs → Start over** clears the shared practice session. **Exit practice** returns to the workshop. The two spaces have separate drafts.
+- **Try a missed check** opens a fictional session with a recorded phase end. Reload the page. Confirm the fictional vacancy on B3, then record the late observation shown on the form. Check the hold and record the fictional review. The original observation stays in history.
+- **Try slot verification** opens a fictional assembled pack with 20 identities and no recorded positions. Open the [Trial A sheet](http://localhost:8787/practice/sheet) on the host or print it at A4. Enter each serial in sheet order under **Record actual order**. Use the sheet reference. After saving, compare the result with the sheet. A match leaves the pack checks open.
+- The two prepared exercises require an empty practice session. **Jobs → Start over** clears the shared practice session. **Exit practice** returns to the workshop. The two spaces have separate drafts.
 
 ## 1. Start where you are
 
