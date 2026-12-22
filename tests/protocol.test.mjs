@@ -1,0 +1,259 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { service } from '../app/server.mjs'
+import { dischargeTrend, protocolStep, suggestOrder } from '../app/domain.mjs'
+
+// Synthetic phases only. Times are relative to the observed start.
+const at = (minute) => new Date(Date.UTC(2025, 1, 1, 0, minute)).toISOString()
+const method = {
+  action: 'profile',
+  ref: 'Fictional trial',
+  firmware: 'Synthetic',
+  setup: 'Training fixture',
+  sequence: 'Simulation',
+  charge: 'Simulated input',
+  discharge: 'Simulated output',
+  limits: 'Training limits',
+  stops: 'Fixture endpoint',
+  criteria: 'Synthetic comparison',
+  order: 'CD',
+  cycles: 2,
+}
+const start = (phase, cycle, time) => ({
+  action: 'start',
+  id: 'm1',
+  phase,
+  cycle,
+  at: at(time),
+  channel: 'B3',
+  setA: 1,
+  observedA: 1,
+  setup: 'Training fixture',
+})
+const end = (time, mah) => ({
+  action: 'end',
+  id: 'm1',
+  at: at(time),
+  stop: 'normal',
+  message: 'Fixture stop',
+  v: 7,
+  temp: 22,
+  actualA: 1,
+  mah,
+  comparable: true,
+  group: 'Synthetic',
+})
+const release = { action: 'release', id: 'm1', confirm: true, location: 'Test rack' }
+const recheck = (time) => ({ action: 'recheck', id: 'm1', at: at(time), v: 7, temp: 22, confirm: true })
+
+async function workshop(t) {
+  const server = service(':memory:')
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  let version = 0
+  const post = async (command, status = 200) => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/action', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Workshop': '1' },
+      body: JSON.stringify({ token: crypto.randomUUID(), version, command: { job: 'shelf', ...command } }),
+    })
+    const result = await response.json()
+    assert.equal(response.status, status, result.error || command.action)
+    if (response.ok) version = result.state.version
+    return result.state
+  }
+  await post({ action: 'add', rows: [{ label: 'A', location: 'Rack', source: 'Trial' }] })
+  await post({
+    action: 'screen',
+    id: 'm1',
+    compatible: true,
+    condition: 'clear',
+    group: 'Training',
+    at: at(0),
+    v: 7.5,
+    ir: 7,
+    temp: 22,
+    location: 'Rack',
+  })
+  return post
+}
+
+test('structured F6 order and frozen method survive edits, compare delivered output only', async (t) => {
+  const post = await workshop(t)
+  await post(method)
+  await post(start('discharge', 1, 0), 400)
+  await post(start('charge', 1, 0))
+  await post({ ...method, ref: 'Replacement revision' })
+  await post(end(360, 6000))
+  const first = await post(release)
+  assert.equal(first.modules[0].capacity, null)
+  const next = protocolStep(first.modules[0], first.shelf)
+  assert.equal(next.profile.ref, method.ref)
+  assert.equal(next.phase, 'discharge')
+  await post(start('discharge', 1, 200), 400)
+  await post(start('discharge', 2, 361), 400)
+  await post({ action: 'decision', id: 'm1', grade: 'candidate', reason: 'Test' }, 400)
+  await post({ action: 'pack', name: 'Training', size: 21 })
+  await post({ action: 'place', id: 'm1', packId: 'p1', slot: 1 }, 400)
+  await post(start('discharge', 1, 361))
+  await post(end(652, 4850))
+  await post(release)
+  await post(start('charge', 2, 660))
+  await post(end(1020, 6000))
+  await post(release)
+  await post(start('discharge', 2, 1021))
+  await post(end(1324, 5050))
+  const final = await post(release)
+  assert.equal(dischargeTrend(final.modules[0]).gain, 200)
+  assert.equal(protocolStep(final.modules[0], final.shelf).complete, true)
+  await post(start('charge', 1, 1330), 400)
+  const repeat = await post({ ...start('charge', 1, 1330), restart: true })
+  assert.equal(repeat.modules[0].run.profile.ref, 'Replacement revision')
+  const stopped = await post({ action: 'end', id: 'm1', at: at(1340), stop: 'timeout' })
+  assert.equal(dischargeTrend(stopped.modules[0]), null)
+  assert(stopped.modules[0].hold)
+})
+
+test('as-found discharge and late review persist without comparison credit', async (t) => {
+  const post = await workshop(t)
+  await post({ ...method, order: 'DD' }, 400)
+  await post({ ...method, reviewMin: 30, reviewMax: 30 }, 400)
+  await post({ ...method, order: 'DC', reviewMin: 30, reviewMax: 60 })
+  await post(start('discharge', 1, 0))
+  await post({ ...end(300, 5000), hours: 10 })
+  const first = await post(release)
+  assert.equal(first.modules[0].capacity, null)
+  assert.equal(first.modules[0].wait.due, at(330))
+  assert.equal(first.modules[0].wait.until, at(360))
+  await post(start('charge', 1, 360), 400)
+  await post(recheck(360))
+  await post(start('charge', 1, 330), 400)
+  await post(start('charge', 1, 360))
+  await post(end(720, 6000))
+  await post(release)
+  const late = await post(recheck(781))
+  assert(late.modules[0].hold)
+  assert.equal(late.modules[0].history.at(-1).details.at, at(781))
+  await post(start('discharge', 2, 790), 400)
+})
+
+test('abandoning a sequence retains phase history and removes its provisional capacity', async (t) => {
+  const post = await workshop(t)
+  await post({ ...method, order: 'D' })
+  await post(start('discharge', 1, 0))
+  await post(end(300, 5000))
+  const cancel = { action: 'cancelProtocol', id: 'm1', reason: 'Changed trial' }
+  await post(cancel, 400)
+  await post(release)
+  const result = await post(cancel)
+  assert.equal(result.modules[0].capacity, null)
+  assert.equal(result.modules[0].protocol, null)
+  assert.equal(result.modules[0].history.find((e) => e.action === 'end').details.mah, 5000)
+})
+
+test('first 21-slot build review preserves prior physical positions and unpaired change', async (t) => {
+  const post = await workshop(t)
+  await post({ action: 'pack', name: 'Fixture', size: 21 })
+  await post({ action: 'place', packId: 'p1', id: 'm1', slot: 21 })
+  await post({ action: 'job', name: 'Training build', start: 'built', packId: 'p1', path: 'fast' })
+  await post({
+    action: 'add',
+    job: 'j1',
+    rows: Array.from({ length: 21 }, (_, i) => ({ label: 'T' + i, location: 'Rack', source: 'Test' })),
+  })
+  await post({ action: 'review', job: 'j1', direction: 'Training', confirm: true })
+  const result = await post({
+    action: 'actual',
+    job: 'j1',
+    confirm: true,
+    source: 'Training sheet',
+    ids: Array.from({ length: 21 }, (_, i) => 'm' + (i + 2)),
+    removedLocation: 'Fixture shelf',
+  })
+  assert.equal(result.jobs[0].actual.changedUnpaired, true)
+  assert.equal(result.jobs[0].actual.changedBlocks.length, 10)
+  assert.deepEqual(result.modules[0].history.at(-1).details, {
+    packId: 'p1',
+    slot: 21,
+    layout: null,
+    location: 'Fixture shelf',
+  })
+})
+
+test('batch link, reviewed vehicle map and suggestions preserve identity, locks and AC methods', async (t) => {
+  const post = await workshop(t)
+  const originals = Array.from({ length: 28 }, (_, i) => ({
+    label: String(i + 1).padStart(2, '0'),
+    serial: '000TRAIN' + i,
+    location: 'Rack',
+    source: 'Training originals',
+    origin: String(i + 1),
+  }))
+  const donors = ['D08', 'D09', 'D10', 'D11'].map((label) => ({
+    label,
+    serial: '000' + label,
+    location: 'Bin',
+    source: 'Training donors',
+  }))
+  const shelf = await post({ action: 'add', rows: [...originals, ...donors] })
+  assert.equal(shelf.modules.length, 33)
+  assert.equal(shelf.modules[8].label, '08')
+  assert.equal(shelf.modules[29].serial, '000D08')
+  await post({ action: 'add', rows: [{ ...donors[0], label: 'duplicate' }] }, 400)
+  await post({ action: 'job', name: 'Training', start: 'stock', size: 28, path: 'fast' })
+  const ids = shelf.modules.slice(1, 29).map((m) => m.id)
+  const job = 'j1'
+  await post({ action: 'linkStock', job, ids: [...ids, ids[0]] }, 400)
+  const linked = await post({ action: 'linkStock', job, ids })
+  assert.deepEqual(linked.jobs[0].moduleIds, ids)
+  const map = ids.map((_, i) => 28 - i)
+  const review = {
+    action: 'review',
+    job,
+    direction: 'Test end',
+    blockMap: map.join(','),
+    ref: 'Training diagram',
+  }
+  await post({ ...review, ref: '' }, 400)
+  await post({ ...review, blockMap: '1,2,2' }, 400)
+  await post(review)
+  const external = {
+    action: 'externalScreen',
+    job,
+    source: 'Training',
+    method: 'Training AC',
+    instrument: 'Fictional',
+    uncertainty: 'Synthetic',
+    status: 'comparable',
+    condition: 'clear',
+    alternative: true,
+    qualification: 'Test method A',
+    frequencyHz: 1000,
+    at: at(0),
+    group: 'Test',
+    location: 'Rack',
+    ir: 7,
+    temp: 22,
+  }
+  const grade = { action: 'decision', job, grade: 'candidate', reason: 'Synthetic review' }
+  await post({ ...external, id: ids[0], v: 7, qualification: '' }, 400)
+  for (const [i, id] of ids.entries()) {
+    await post({ ...external, id, v: 7 + i / 100, frequencyHz: i === 0 ? 500 : 1000 })
+    await post({ ...grade, id })
+  }
+  const plan = { action: 'plan', job, ids, lockedSlots: '28', reason: 'Training', confirm: true }
+  await post(plan, 400)
+  await post({ ...external, id: ids[0], v: 7 })
+  await post({ ...grade, id: ids[0] })
+  const state = await post(plan)
+  const order = suggestOrder(state, state.jobs[0], ids)
+  assert.equal(order[27], ids[27])
+  assert.equal(order[26], ids[26])
+  assert.equal(order[25], ids[0])
+  assert.deepEqual(new Set(order), new Set(ids))
+  assert.deepEqual(state.jobs[0].plan.ids, ids)
+  await post({ ...plan, ids: order })
+  const actual = await post({ action: 'actual', job, ids: order, source: 'Simulation', confirm: true })
+  assert.deepEqual(actual.packs[0].blockMap, map)
+  assert.deepEqual(actual.jobs[0].actual.blockMap, map)
+})

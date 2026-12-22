@@ -44,6 +44,14 @@ assert.deepEqual(data.state.jobs[0].moduleIds,[])
 assert.equal(data.state.packs.length,0)
 NODE
 stack exec -T bench node scripts/store.mjs backup /tmp/sample.sqlite
-stack exec -T -e DATA_DIR=/tmp/rehearsal bench node scripts/store.mjs restore /tmp/sample.sqlite
+# Round-trip through the host. Container /tmp is a tmpfs that Compose cp can miss.
+stack exec -T bench cat /tmp/sample.sqlite |
+  stack exec -T bench sh -c 'set -C; cat > /tmp/readback.sqlite'
+stack exec -T bench node --input-type=module <<'NODE'
+import { readFileSync } from 'node:fs'
+import assert from 'node:assert/strict'
+assert.deepEqual(readFileSync('/tmp/sample.sqlite'), readFileSync('/tmp/readback.sqlite'))
+NODE
+stack exec -T -e DATA_DIR=/tmp/rehearsal bench node scripts/store.mjs restore /tmp/readback.sqlite
 stack exec -T -e DATA_DIR=/tmp/rehearsal bench node scripts/store.mjs verify
 echo 'Isolated Compose persistence and restore checks passed.'

@@ -403,6 +403,11 @@ test('HTTP assets, input checks, state, cross-origin refusal and SQLite download
   const recorded = await post({ ...external, status: 'comparable' })
   assert.equal(recorded.state.modules[0].screen.external.source, external.source)
   assert.equal(recorded.state.modules[0].grade, 'pending')
+  const log = await (await fetch(url + '/api/audit')).json()
+  assert.equal(log.revision, revision)
+  assert.deepEqual(log.events.map((e) => e.revision), Array.from({ length: revision }, (_, i) => i + 1))
+  assert.equal(log.events.at(-1).command.source, external.source)
+  assert.equal(log.events.at(-1).command.status, 'comparable')
   const backup = await fetch(url + '/api/backup')
   assert.equal(
     Buffer.from(await backup.arrayBuffer())

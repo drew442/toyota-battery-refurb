@@ -1,5 +1,10 @@
 import { scan, readPhoto, stopCamera } from './qr.mjs'
 import {
+  protocolStep,
+  dischargeTrend,
+  screenKey,
+  suggestOrder,
+  slotOrder,
   context,
   packById,
   fittedIn,
@@ -169,18 +174,10 @@ const routeChoice = (path = 'fast') =>
   choice(
     'path',
     [
-      [
-        'fast',
-        'Fast screen',
-        'Compare voltage and AC resistance. Capacity, retention and load response can stay unknown.',
-      ],
-      [
-        'full',
-        'Full characterisation',
-        'Add a controlled discharge, a retention check and a measured load test.',
-      ],
+      ['fast', 'Fast screen', 'Voltage and AC resistance only.'],
+      ['full', 'Full characterisation', 'Add discharge, retention and a load test.'],
     ],
-    'Choose the evidence path',
+    'Test scope',
     path,
   )
 function refreshCurrent() {
@@ -278,31 +275,36 @@ function jobRow(x) {
 function home() {
   const loose = members(s, s.shelf)
   const pending = loose.filter((x) => !x.screen && !x.hold).length
+  const active = s.modules.filter((x) => x.run || x.wait || x.hold || (x.protocol && !x.protocol.complete))
   return stack(
-    '<div class="split"><h1>Workshop</h1>' +
-      row(btn('Find serial', 'find'), primary('New job', 'newJob')) +
-      '</div>',
-    '<div class="grid">' +
-      '<section class="hero">' +
-      k('Loose modules · ' + loose.length + ' on hand') +
-      '<h2 class="big">Test spare modules</h2><p>' +
-      (pending
-        ? pending + (pending === 1 ? ' needs' : ' need') + ' a first screen.'
-        : 'Add one module or a batch. You can test them without a job.') +
-      '</p>' +
-      btn('Open bench', 'shelf') +
-      '</section>' +
+    '<div class="split"><h1>Workshop</h1>' + btn('Find serial', 'find') + '</div>',
+    cols(
       card(
-        k('Pack register'),
-        h(s.packs.length + ' packs'),
-        muted('Select a slot, move a module or start a repair.'),
-        row(btn('View packs', 'packs'), btn('Add pack', 'newPack')),
-      ) +
-      '</div>',
-    h('Active jobs'),
-    s.jobs.length
-      ? stack(...s.jobs.slice().reverse().map(jobRow))
-      : muted('Start a job for a pack or open a module to work on it alone.'),
+        k('Shelf · ' + loose.length + ' loose'),
+        h('Test a module'),
+        pending ? muted(pending + ' awaiting inspection') : '',
+        row(primary('Add one or scan QR', 'quickSingle'), btn('Paste labels', 'quickBatch')),
+        btn('Open bench', 'shelf'),
+      ),
+      card(
+        k('Packs · ' + s.packs.length + ' registered'),
+        h('Repair, build or check a pack'),
+        row(primary('New job', 'newJob'), btn('View packs', 'packs')),
+      ),
+    ),
+    active.length
+      ? stack(
+          h('Needs attention'),
+          ...active.map((x) =>
+            task(
+              x.label + ' · ' + x.id,
+              [x.location, advice(x, s.shelf), x.wait && dt(x.wait.due)].filter(Boolean).join(' · '),
+              openM(x),
+            ),
+          ),
+        )
+      : '',
+    s.jobs.length ? stack(h('Active jobs'), ...s.jobs.slice().reverse().map(jobRow)) : '',
     s.deletedJobs.length
       ? details(
           'Deleted jobs · ' + s.deletedJobs.length,
@@ -315,33 +317,24 @@ function home() {
     deviceNotes(),
   )
 }
+const jobDraftKey = () => 'bench-newjob-' + (packFocus || 'workshop')
 function jobForm() {
   const pack = packById(s, packFocus)
   return stack(
-    row(btn('‹ Jobs', 'home'), btn('Test loose modules', 'shelf')),
-    '<div class="grid"><form class="card stack" id="newjob">' +
+    '<form class="card stack job-form" id="newjob">' +
       h('New job') +
+      (sessionStorage.getItem(jobDraftKey())
+        ? row(btn('Restore unsaved fields', 'restoreDraft'), btn('Discard draft', 'discardDraft'))
+        : '') +
       choice(
         'start',
         [
-          [
-            'fault',
-            'Repair a pack',
-            'Record the fault. Check the affected block and select replacement modules.',
-          ],
-          [
-            'built',
-            'Check an assembled pack',
-            'Compare the physical slots with the build sheet. Record the results.',
-          ],
-          [
-            'stock',
-            'Plan a build from stock',
-            'Select modules for a future pack. Use the shelf for tests without a job.',
-          ],
+          ['fault', 'Repair a pack', 'Start with codes or symptoms.'],
+          ['built', 'Check an assembled pack', 'Start with the build sheet.'],
+          ['stock', 'Plan a build from stock', 'Choose loose modules.'],
         ],
         'What do you need to do?',
-        pack ? 'fault' : '',
+        '',
       ) +
       packPicker(pack?.id) +
       '<div id="newSize" ' +
@@ -349,23 +342,20 @@ function jobForm() {
       '>' +
       sizeOptions() +
       '</div>' +
-      input('name', 'Job name') +
-      cols(opt('vehicle', 'Vehicle or pack reference'), opt('operator', 'Operator')) +
-      opt('fault', 'Fault code or symptoms for a repair') +
-      routeChoice() +
-      '<div id="error" role="alert"></div><button class="primary">Create job</button></form>' +
-      stack(
-        card(
-          h('Use an existing pack'),
-          muted('Select it to include its current modules. The pack keeps its slots when you delete a job.'),
-        ),
-        card(
-          h('Work on one module'),
-          muted('Find the module and select Start single job.'),
-          btn('Find serial', 'find'),
-        ),
+      input(
+        'name',
+        'Job name',
+        (pack?.name || 'Pack') + ' · job ' + (s.jobs.length + s.deletedJobs.length + 1),
       ) +
-      '</div>',
+      '<div id="faultEntry" hidden>' +
+      opt('fault', 'Fault code or symptoms') +
+      '</div>' +
+      routeChoice() +
+      details(
+        'Optional details',
+        cols(opt('vehicle', 'Vehicle or pack reference'), opt('operator', 'Operator')),
+      ) +
+      '<div id="error" role="alert"></div><button class="primary">Create job</button></form>',
   )
 }
 function packList() {
@@ -390,6 +380,7 @@ function packList() {
 function slotList() {
   const p = packById(s, packFocus)
   if (!p) return packList()
+  const order = slotOrder(p.size, p.blockMap)
   const slot = (i) => {
     const x = byId(s, p.slots[i])
     return (
@@ -410,14 +401,17 @@ function slotList() {
       '</h1></div>' +
       row(btn('All packs', 'packs'), primary('New job', 'newJob', p.id)) +
       '</div>',
-    p.size % 2
-      ? muted('Slot ' + p.size + ' has no partner. Check the vehicle diagram for the monitored block map.')
-      : '',
+    p.mapRef ? muted('Block map · ' + p.mapRef) : muted('Physical slot order · check the vehicle diagram.'),
     '<div class="pack">' +
       Array.from({ length: Math.ceil(p.size / 2) }, (_, i) =>
         card(
           k(blockName(i * 2, p.size)),
-          '<div class="slotpair">' + slot(2 * i) + (2 * i + 1 < p.size ? slot(2 * i + 1) : '') + '</div>',
+          '<div class="slotpair">' +
+            order
+              .slice(i * 2, i * 2 + 2)
+              .map((n) => slot(n - 1))
+              .join('') +
+            '</div>',
         ),
       ).join('') +
       '</div>',
@@ -615,10 +609,10 @@ function today() {
       [ms.length, 'In this job'],
       [
         built ? (j.actual ? j.size + ' / ' + j.size : '—') : stock.length + ' / ' + j.size,
-        built ? 'Mapped' : 'Candidates',
+        built ? 'Mapped' : 'Selected',
       ],
-      [inUse(s).length + ' / 8', 'F6 slots in use'],
-      [holds.length, 'Module holds'],
+      [inUse(s).length + ' / 8', 'F6 in use'],
+      [holds.length, 'Holds'],
     ]
       .map(([n, t]) => `<div class="stat"><b>${n}</b><small>${t}</small></div>`)
       .join('')}</div>`,
@@ -636,7 +630,7 @@ function today() {
       ? notice('Layout needs review · ' + (j.actual?.stale || j.plan.stale), 'bad')
       : '',
     `<div class="grid">${stack(
-      `<div class="hero">${k('Next action')}<h2 class="big">${esc(next[0])}</h2><p>${esc(next[1])}</p>${btn(next[2], next[3], '', next[4])}</div>`,
+      `<div class="hero">${k('Next action')}<h2 class="big">${esc(next[0])}</h2><p>${esc(next[1])}</p>${row(btn(next[2], next[3], '', next[4]), !j.hold && stock.length < j.size ? stockLink() : '')}</div>`,
       ...holds.map((x) => card(finding('Hold · ' + x.label, x.hold.reason, 'Record the recheck.'), openM(x))),
       ...due.map((x) =>
         task(
@@ -708,13 +702,18 @@ function deviceNotes() {
     ),
   )
 }
+function stockLink() {
+  return !isBench(j) && members(s, s.shelf).some((v) => !j.moduleIds.includes(v.id))
+    ? btn('Link shelf stock', 'linkStock')
+    : ''
+}
 function inventory() {
   const ms = members(s, j)
   const readings = ms.filter((x) => x.screen && !x.hold)
   const peer = (x) => {
     if (!x.screen) return 'No current screen'
     const same = readings
-      .filter((v) => v.screen.group === x.screen.group)
+      .filter((v) => screenKey(v.screen) === screenKey(x.screen))
       .map((v) => v.screen.ir)
       .sort((a, b) => a - b)
     const i = Math.floor(same.length / 2),
@@ -736,9 +735,9 @@ function inventory() {
           primary('Single module or QR', 'single'),
           btn('Paste labels', 'add'),
           isShelf() ? btn('Change path', 'path') : btn('Link existing module', 'find'),
+          stockLink(),
         ),
-    isShelf() ? muted('Test one or more loose modules here. Open Packs to select a fitted module.') : '',
-    input('filter', 'Filter by name, serial, status or location', '', 'search', false),
+    ms.length ? input('filter', 'Find by label, serial, status or location', '', 'search', false) : '',
     ms.length
       ? `<div class="pack">${ms
           .map(
@@ -752,10 +751,47 @@ function inventory() {
     </article>`,
           )
           .join('')}</div>`
-      : notice('Add a module or a set of labels to get started.'),
+      : '',
+  )
+}
+function channelLog() {
+  const events = s.modules
+    .flatMap((x) => {
+      let channel
+      return x.history.flatMap((event) => {
+        if (event.action === 'start') channel = event.details.channel
+        if (!channel || !['start', 'end', 'release'].includes(event.action)) return []
+        const result = { channel, event, x }
+        if (event.action === 'release') channel = null
+        return result
+      })
+    })
+    .sort((a, b) => b.event.time.localeCompare(a.event.time))
+  if (!events.length) return ''
+  return details(
+    'Channel history',
+    stack(
+      ...channels.map((channel) => {
+        const rows = events.filter((entry) => entry.channel === channel)
+        return rows.length
+          ? details(
+              channel + ' · ' + rows.length + ' events',
+              stack(
+                ...rows.map(({ event, x }) =>
+                  details(
+                    dt(event.time) + ' · ' + event.label + ' · ' + x.id + ' · ' + event.action,
+                    stack(info(event.details), openM(x)),
+                  ),
+                ),
+              ),
+            )
+          : ''
+      }),
+    ),
   )
 }
 function trend(x) {
+  const delta = dischargeTrend(x)
   const phases = x.history.filter((e) => e.action === 'start' || e.action === 'end')
   let start
   const rows = []
@@ -791,13 +827,73 @@ function trend(x) {
   }
   return rows.length
     ? card(
+        delta
+          ? notice(
+              delta.previous +
+                ' → ' +
+                delta.current +
+                ' mAh · ' +
+                (delta.gain > 0 ? '+' : '') +
+                delta.gain +
+                ' mAh delivered',
+            )
+          : '',
         h('Reported phases'),
-        muted(
-          'Raw attempts, including partial and superseded results. Only current reviewed evidence counts.',
-        ),
-        ...rows.reverse(),
+        details('Attempts · ' + rows.length, stack(...rows.reverse())),
       )
     : ''
+}
+function reviewTime(wait) {
+  return dt(wait.due) + (wait.until ? ' – ' + dt(wait.until) : '')
+}
+function moduleActions(x, fitted) {
+  const continuing = x.protocol && !x.protocol.complete
+  const test = j.path === 'full' || continuing
+  const needsPhase = test && (!x.capacity || continuing)
+  const hasMethod = j.profile || continuing
+  const awaitingDecision = x.screen && !gaps(x, j).length && x.grade === 'pending'
+  const next = nextScreen(x)
+  const further = nextDecision(x)
+  const screen = btn(
+    fitted ? 'Transcribe prior screen' : x.screen ? 'Repeat screen' : 'Record screen',
+    fitted ? 'externalScreen' : 'screen',
+    !x.screen || x.grade === 'retest' ? 'primary' : '',
+    x.id,
+  )
+  const decide = btn('Record decision', 'decision', awaitingDecision ? 'primary' : '', x.id)
+  const actions = awaitingDecision ? [decide, screen] : [screen, decide]
+  if (x.screen && !fitted) {
+    if (next) actions.push(btn('Screen next · ' + next.label, 'screen', '', next.id))
+    if (x.grade !== 'pending' && further)
+      actions.push(primary('Review ' + further.label, 'decision', further.id))
+  }
+  const tests =
+    x.screen && !fitted
+      ? stack(
+          row(
+            hasMethod
+              ? btn('Log F6 start', 'start', needsPhase ? 'primary' : '', x.id)
+              : btn('Set bench method', 'profile', needsPhase ? 'primary' : ''),
+            !hasMethod && [s.shelf, ...s.jobs].some((v) => v !== j && v.profile)
+              ? btn('Reuse method', 'reuseProfile')
+              : '',
+            continuing ? btn('Cancel sequence', 'cancelProtocol', '', x.id) : '',
+            !continuing
+              ? btn('Retention', 'retention', test && x.capacity && !x.retention ? 'primary' : '', x.id)
+              : '',
+            !continuing
+              ? btn(
+                  'Load result',
+                  'load',
+                  test && x.capacity && x.retention && !x.load ? 'primary' : '',
+                  x.id,
+                )
+              : '',
+          ),
+        )
+      : ''
+
+  return stack(row(...actions), tests && !test ? details('More tests', tests) : tests)
 }
 function moduleView() {
   const run = m.run,
@@ -805,7 +901,10 @@ function moduleView() {
     blocked = m.hold || j.hold,
     fitted = j.start === 'built' || isFitted(s, m)
   const evidence = [
-    ['RC3563 screen', m.screen ? m.screen.v + ' V · ' + m.screen.ir + ' mΩ · ' + m.screen.group : 'Unknown'],
+    [
+      m.screen?.alternative?.instrument || 'RC3563 screen',
+      m.screen ? m.screen.v + ' V · ' + m.screen.ir + ' mΩ · ' + m.screen.group : 'Unknown',
+    ],
     ['Discharged', m.capacity ? m.capacity.mah + ' mAh · ' + m.capacity.group : 'Unknown'],
     [
       'Retention',
@@ -821,9 +920,9 @@ function moduleView() {
     `<div class="split">${row(mark(m), pill(m.id))}${row(btn('Note', 'note', '', m.id), hold(m.id))}</div>`,
     `<div class="grid">${stack(
       card(
-        k(j.name + ' · ' + paths[j.path]),
+        '<div class="split">' + k(j.name) + btn('Change path', 'path', 'text') + '</div>',
         `<h1>${esc(m.label)}</h1>`,
-        muted((m.serial || 'No serial yet') + ' · ' + m.location),
+        muted([m.serial, m.location, paths[j.path]].filter(Boolean).join(' · ')),
 
         finding(
           m.hold?.reason ||
@@ -877,62 +976,44 @@ function moduleView() {
               ),
             )
           : '',
-        w && !blocked
+        w && !run
           ? stack(
               notice(
-                w.kind + ' due ' + dt(w.due) + ' · elapsed ' + diff(w.start, new Date().toISOString()),
+                w.kind + ' · ' + reviewTime(w) + ' · elapsed ' + diff(w.start, new Date().toISOString()),
                 'warn',
               ),
               row(primary('Record reading', 'recheck', m.id), btn('Cancel check', 'cancelWait', '', m.id)),
             )
           : '',
-        free
-          ? row(
-              primary(
-                fitted || j.start === 'built'
-                  ? 'Transcribe prior screen'
-                  : m.screen
-                    ? 'Repeat screen'
-                    : 'Record screen',
-                fitted || j.start === 'built' ? 'externalScreen' : 'screen',
-                m.id,
-              ),
-              btn('Record decision', 'decision', m.screen && !fitted ? 'primary' : '', m.id),
-            )
-          : '',
-        free && m.screen && !fitted && nextScreen(m)
-          ? primary('Screen next · ' + nextScreen(m).label, 'screen', nextScreen(m).id)
-          : '',
-        free && m.screen && !fitted
-          ? row(
-              j.profile ? btn('Log F6 start', 'start', '', m.id) : btn('Set bench method', 'profile'),
-              btn('Retention', 'retention', '', m.id),
-              btn('Load result', 'load', '', m.id),
-            )
-          : '',
+        free ? moduleActions(m, fitted) : '',
         row(
           btn('Move', 'place', '', m.id),
-          btn('Start single job', 'singleJob', '', m.id),
+          j.start !== 'single' ? btn('Start single job', 'singleJob', '', m.id) : '',
           btn('Link to job', 'linkTo', '', m.id),
         ),
         linked(s, m.id).length
           ? details('Linked jobs · ' + linked(s, m.id).length, stack(...linked(s, m.id).map(jobRow)))
           : '',
-        row(
-          btn('Insulation record', 'isolation', '', m.id),
-          btn('Edit identity', 'rename', '', m.id),
-          m.history.length ? btn('Correction', 'correct', '', m.id) : '',
+        details(
+          'Identity and corrections',
+          row(
+            btn('Insulation record', 'isolation', '', m.id),
+            btn('Edit identity', 'rename', '', m.id),
+            m.history.length ? btn('Correction', 'correct', '', m.id) : '',
+          ),
         ),
       ),
       trend(m),
-      card(
-        h('History'),
-        muted('Origin · ' + m.source + (m.origin ? ' / ' + m.origin : '')),
-        ...m.history
-          .map((e, i) =>
-            details(i + 1 + ' · ' + e.action + ' · ' + e.label + ' · ' + dt(e.time), info(e.details)),
-          )
-          .reverse(),
+      details(
+        'History · ' + m.history.length,
+        stack(
+          muted('Origin · ' + m.source + (m.origin ? ' / ' + m.origin : '')),
+          ...m.history
+            .map((e, i) =>
+              details(i + 1 + ' · ' + e.action + ' · ' + e.label + ' · ' + dt(e.time), info(e.details)),
+            )
+            .reverse(),
+        ),
       ),
     )}
     ${stack(
@@ -941,12 +1022,11 @@ function moduleView() {
         info(Object.fromEntries(evidence)),
         comparison(m),
         free && !fitted && j.start !== 'built' && !j.hold
-          ? btn('Record external RC3563 evidence', 'externalScreen', '', m.id)
+          ? btn('Record external AC evidence', 'externalScreen', '', m.id)
           : '',
-        j.path === 'fast' && unknowns(m).length
-          ? notice('Unverified · ' + unknowns(m).join(', '), 'warn')
-          : '',
+
         m.screen ? muted('Measured ' + dt(m.screen.at) + ' · ' + m.screen.temp + ' °C') : '',
+        m.screen?.alternative ? details('AC method', info(m.screen.alternative)) : '',
         m.screen?.external ? details('External evidence', info(m.screen.external)) : '',
       ),
       firstSteps(),
@@ -976,8 +1056,9 @@ function bench() {
           })
           .join('')}</div></div>`,
     ),
+    channelLog(),
     j.profile
-      ? details('Reviewed method · ' + j.profile.ref, info(j.profile), true)
+      ? details('Saved method · ' + j.profile.ref, info(j.profile))
       : notice('Save the F6 settings for this test or reuse a method.', 'warn'),
     row(
       btn(j.profile ? 'New method revision' : 'Save bench method', 'profile'),
@@ -996,7 +1077,18 @@ const nameList = (ids) =>
         : '@' + id
     })
     .join(', ')
+function layoutChanges(map) {
+  if (!map) return ''
+  return stack(
+    map.changedBlocks?.length ? notice('Changed blocks · ' + map.changedBlocks.join(', ')) : '',
+    map.changedUnpaired ? notice('Unpaired slot changed · ' + slotOrder(j.size, map.blockMap).at(-1)) : '',
+  )
+}
+function mappedBlock(slot, map) {
+  return blockName(slotOrder(j.size, map).indexOf(slot), j.size)
+}
 function mapView(map) {
+  const order = slotOrder(j.size, map.blockMap)
   return stack(
     muted(
       'Revision ' +
@@ -1008,14 +1100,13 @@ function mapView(map) {
     ),
     map.stale ? notice(map.stale, 'bad') : '',
     map.lockedSlots?.length ? muted('Locked planned slots · ' + map.lockedSlots.join(', ')) : '',
-    map.changedBlocks?.length
-      ? notice('Changed blocks · ' + map.changedBlocks.join(', ') + '. Review the new actual revision.')
-      : '',
+    layoutChanges(map),
     `<div class="pack">${Array.from({ length: Math.ceil(j.size / 2) }, (_, i) => {
-      const [a, b] = map.ids.slice(i * 2, i * 2 + 2).map((id) => byId(s, id)),
+      const slots = order.slice(i * 2, i * 2 + 2)
+      const [a, b] = slots.map((slot) => byId(s, map.ids[slot - 1])),
         r = b && pair(a, b)
-      if (!b) return card(k('Unpaired · slot ' + j.size), openM(a), muted(a.id))
-      return `<article class="tile">${k('Block ' + (i + 1) + ' · slots ' + (2 * i + 1) + ' / ' + (2 * i + 2))}
+      if (!b) return card(k('Unpaired · slot ' + slots[0]), openM(a), muted(a.id))
+      return `<article class="tile">${k('Block ' + (i + 1) + ' · slots ' + slots.join(' / '))}
       ${row(openM(a), openM(b), a.hold || b.hold ? pill('Hold', 'bad') : '')}
       ${muted(a.id + ' / ' + b.id)}
       ${muted('Limiting mAh ' + (r.weak ?? '—') + ' · gap ' + (r.gap ?? '—'))}
@@ -1041,10 +1132,20 @@ function pack() {
       ? row(
           pill(stock.length + ' candidates'),
           pill(Math.max(0, j.size - stock.length) + ' short', stock.length < j.size ? 'warn' : 'ok'),
-          btn('Review order', 'plan'),
+          j.review?.direction && stock.length >= j.size && !j.hold
+            ? btn('Review order', 'plan', !j.plan || j.plan.stale ? 'primary' : '')
+            : btn('View modules', 'inventory'),
         )
       : '',
-    row(btn('Record actual order', 'actual'), btn('Set slot direction', 'review'), btn('Print', 'print')),
+    row(
+      j.review?.direction && (built || (j.plan && !j.plan.stale)) && !j.hold
+        ? btn('Record actual order', 'actual', !j.actual || j.actual.stale ? 'primary' : '')
+        : '',
+      j.start === 'fault' && !j.diagnostic
+        ? btn('Record diagnostics', 'diagnostic')
+        : btn('Set slot direction', 'review', !j.review?.direction && !j.hold ? 'primary' : ''),
+      btn('Print', 'print'),
+    ),
     j.actual ? stack(h('As built'), mapView(j.actual)) : '',
     j.plan ? stack(h('Proposed order'), mapView(j.plan)) : '',
     !built && stock.length
@@ -1085,7 +1186,7 @@ function quality() {
     h('Verification record'),
     !j.review
       ? notice('Record the exact procedure, scope and verified mapping first.', 'warn')
-      : details('Service review', info(j.review), true),
+      : details('Service review', info(j.review)),
     row(
       btn('Record diagnostics', 'diagnostic'),
       btn('Set slot direction', 'review'),
@@ -1094,11 +1195,17 @@ function quality() {
     originalBlocks(),
     j.qa
       ? details('Pre-install record', info(j.qa), true)
-      : task(
-          'Pre-install evidence',
-          'Actual order, assembly, cooling, sense and pack insulation records.',
-          primary('Record checks', 'qa'),
-        ),
+      : !j.actual || j.actual.stale || j.hold
+        ? task(
+            'Review required',
+            j.hold?.reason || j.actual?.stale || 'Confirm the actual slot order first.',
+            btn('Review pack', 'pack'),
+          )
+        : task(
+            'Pre-install evidence',
+            'Actual order, assembly, cooling, sense and pack insulation records.',
+            primary('Record checks', 'qa'),
+          ),
     vehicleEvidence(),
     row(btn('Record vehicle result or fault', 'vehicle'), btn('Print report', 'report')),
     deviceNotes(),
@@ -1113,7 +1220,8 @@ function records() {
       ),
       row(
         primary('SQLite backup', 'backup'),
-        btn('JSON', 'export'),
+        btn('Snapshot JSON', 'export'),
+        btn('Event log JSON', 'audit'),
         btn('CSV', 'csv'),
         btn('Print report', 'report'),
       ),
@@ -1152,6 +1260,14 @@ function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   if (action) restoreDraft(editing)
   if (!modal.open) modal.showModal()
   modal.scrollTop = 0
+  if (action === 'screen' && !modal.querySelector('[data-go=restoreDraft]'))
+    modal.querySelector('[name=condition]').focus({ preventScroll: true })
+}
+function nextLabel() {
+  const taken = new Set(s.modules.map((x) => x.label.toLowerCase()))
+  let i = s.modules.length + 1
+  while (taken.has('m' + String(i).padStart(3, '0'))) i++
+  return 'M' + String(i).padStart(3, '0')
 }
 function form(a, id) {
   const x = byId(s, id),
@@ -1219,6 +1335,22 @@ function form(a, id) {
         muted('A move frees the previous slot.'),
       )
     }
+    case 'linkStock': {
+      const available = members(s, s.shelf).filter((v) => !j.moduleIds.includes(v.id))
+      return show(
+        'Link shelf stock',
+        row(btn('Select all', 'selectStock'), btn('Clear', 'clearStock')),
+        muted('Link existing records. Locations stay the same.'),
+        ...available.map(
+          (v) =>
+            '<label class="tick"><input type="checkbox" name="stockId" value="' +
+            esc(v.id) +
+            '"><span>' +
+            esc([v.label, v.serial || v.id, v.location, v.hold ? 'Hold' : v.grade].join(' · ')) +
+            '</span></label>',
+        ),
+      )
+    }
     case 'link':
       return show('Link to ' + j.name, muted('Keep the current location and test history.'))
     case 'linkTo': {
@@ -1245,12 +1377,12 @@ function form(a, id) {
               .map((v) => [v.id, v.name + ' · ' + v.profile.ref]),
           ),
         ),
-        muted('This copies the settings. Check the saved method before the next run.'),
+        muted('Check the method before recording a new run.'),
       )
     case 'single':
       return show(
         'Register one module',
-        input('label', 'Friendly name'),
+        input('label', 'Label on module', nextLabel()),
         opt('serial', 'Module serial or QR text'),
         qrPhoto('serial'),
         input(
@@ -1258,7 +1390,7 @@ function form(a, id) {
           'Source pack or donor lot',
           j.diagnostic?.source || packById(s, j.packId)?.name || j.name,
         ),
-        opt('origin', 'Original slot'),
+        opt('origin', 'Original slot if known'),
         input('location', 'Current rack or location', isShelf() ? 'Shelf' : ''),
         opt('concern', 'Any concern · automatically places a hold'),
       )
@@ -1272,10 +1404,8 @@ function form(a, id) {
             j.diagnostic?.source || packById(s, j.packId)?.name || j.name,
           ),
           input('location', 'Current rack or location', isShelf() ? 'Shelf' : ''),
-          area('lines', 'One per line · friendly name, serial, original slot'),
-          muted(
-            'Only the friendly name is required per line. Preserve leading zeroes. Example: N8,QR00123,16. Use a keyboard scanner, paste or type. No automatic merging.',
-          ),
+          area('lines', 'One per line · label, serial, original slot'),
+          muted('Only the label is required. Example N8,QR00123,16.'),
           row(j.size ? btn('Fill 01–' + j.size, 'fill') : '', btn('Single module or QR', 'single')),
         ),
         a,
@@ -1322,7 +1452,7 @@ function form(a, id) {
           'Record the original codes and scan conditions. A block reading cannot identify the weak module.',
           'warn',
         ),
-        input('source', 'Original pack label · use the same source at intake', j.name),
+        input('source', 'Original pack label', j.diagnostic?.source || packById(s, j.packId)?.name || j.name),
         input('codes', 'Exact DTC and detail code, or symptoms', j.fault),
         num('block', 'Confirmed suspect block · 1–' + blockCount(j) + ' if known', false),
         area(
@@ -1344,22 +1474,46 @@ function form(a, id) {
             )
           : '',
         input('direction', 'Where is slot 1? Which way do the pairs run?', j.review?.direction),
-        opt('ref', 'Method or reference', j.review?.ref),
+        opt('ref', 'Method or vehicle diagram and revision', j.review?.ref),
+        details(
+          'Custom monitored block map',
+          stack(
+            muted(
+              'Use the diagram for this vehicle. List physical slots in ECU block order, two per block. Put an unpaired slot last. Leave blank for consecutive pairs.',
+            ),
+            opt('blockMap', 'Physical slots in block order', j.review?.blockMap?.join(', ')),
+          ),
+          !!j.review?.blockMap,
+        ),
         area('outcome', 'Findings', j.review?.outcome, false),
       )
     case 'path':
       return show(
         'Evidence path',
         pick('path', 'Path', paths, j.path),
-        muted('The path changes which tests you need.'),
+        muted(
+          (isShelf() ? 'Applies to all loose stock. ' : '') +
+            'Fast uses the screen. Full adds discharge, retention and load.',
+        ),
       )
     case 'screen':
     case 'externalScreen':
       return show(
-        a === 'externalScreen' ? 'Record external RC3563 evidence' : 'RC3563 screen',
+        a === 'externalScreen' ? 'Record external AC evidence' : 'RC3563 screen',
         a === 'externalScreen'
           ? stack(
-              input('source', 'Traceable measurement report and record reference'),
+              details(
+                'Other four-wire AC meter',
+                stack(
+                  tick('alternative', 'Use a different reviewed AC method for this report', false),
+                  opt('qualification', 'Method reference and revision'),
+                  num('frequencyHz', 'Test frequency · Hz', false),
+                  muted(
+                    'Compare only matching instruments, ranges and methods. Exclude DC sag and ECU readings.',
+                  ),
+                ),
+              ),
+              input('source', 'Measurement report and record reference'),
               input('instrument', 'Reported instrument identity and range'),
               input('method', 'Documented preparation, rest and contact method'),
               area('uncertainty', 'Reported uncertainty or limitations'),
@@ -1372,26 +1526,37 @@ function form(a, id) {
         notice(
           j.start === 'built' || isFitted(s, x)
             ? 'Existing record only. No connection to an assembled pack.'
-            : 'Confirm module identity and condition first. Match the preparation, temperature and four-wire contact points. Repeat unstable readings. Record a hold for concerns.',
+            : [x.id, x.serial, x.location].filter(Boolean).join(' · '),
         ),
-        deviceNotes(),
         a === 'externalScreen'
           ? input('at', 'Actual observation time · device local time', '', 'datetime-local')
           : clock(),
-        pick('condition', 'Condition', {
-          clear: 'Inspected · no concern observed',
-          concern: 'Concern · place on hold',
+        pick('condition', 'Inspect the label, case and terminals', {
+          clear: 'Compatible · no concern',
+          concern: 'Damage, heat, leak or doubt · hold',
         }),
         '<div id="readings" class="stack">' +
           cols(num('v', 'Rested DC voltage · V', false), num('ir', 'AC resistance · mΩ', false)) +
           cols(num('temp', 'Temperature · °C', false), opt('location', 'Current location', x.location)) +
           opt(
             'group',
-            'Comparison group · prep, rest, temperature band, meter and range',
+            'Group · same rest, temperature, meter range and contacts',
             x.screen?.group || localStorage.getItem('group-' + j.id) || '',
           ) +
           '</div>',
-        opt('notes', 'Observations · required for concern'),
+        opt('notes', 'Notes · required for concern'),
+        details(
+          'How to screen',
+          stack(
+            muted(
+              'Check identity and compatibility. Look for leaks, heat, swelling or damage. Record any concern first.',
+            ),
+            muted(
+              'For an isolated module, record stable four-wire RC3563 readings after the method’s rest period. Give matched conditions the same group name.',
+            ),
+            '<a href="/references#screening" target="_blank" rel="noopener">Screening references</a>',
+          ),
+        ),
         a === 'screen' && j.start !== 'built' && nextScreen(x)
           ? '<button type="submit" data-next="1">Save and screen next · ' +
               esc(nextScreen(x).label) +
@@ -1411,12 +1576,23 @@ function form(a, id) {
         gaps(x, j).length ? notice('Before planning · ' + gaps(x, j).join(', '), 'warn') : '',
         unknowns(x).length ? notice('Unknown · ' + unknowns(x).join(', ')) : '',
         pick('grade', 'Decision', {
-          candidate: 'Candidate for planning',
+          ...(!gaps(x, j).length && !j.hold ? { candidate: 'Candidate for planning' } : {}),
           retest: 'Retest',
           spare: 'Spare',
           reject: 'Reject',
         }),
-        area('reason', 'What supports this decision?'),
+        area('reason', 'Reason or limitation'),
+        details(
+          'How to decide',
+          muted(
+            'Use your method’s criteria. Select Retest for uncertainty, Spare for stock outside this group or Reject for confirmed failure. Use Hold for a safety concern.',
+          ),
+        ),
+        nextDecision(x)
+          ? '<button type="submit" data-decide="1">Save and review ' +
+              esc(nextDecision(x).label) +
+              '</button>'
+          : '',
       )
     case 'isolation':
       return show(
@@ -1447,20 +1623,35 @@ function form(a, id) {
         ref,
         input('firmware', 'F6 units, firmware and instruments'),
         area('setup', 'F6 channels, supply limits and fixture'),
-        area('sequence', 'Starting state, phase order, cycle count, rests and check windows'),
+        area('sequence', 'Preparation, phase order and rests'),
+        details(
+          'Guide repeated cycles',
+          stack(
+            '<label>Phase order<select name="order"><option value="">Manual entry</option>' +
+              '<option value="CD">Charge → discharge</option><option value="DC">Discharge → charge</option>' +
+              '<option value="C">Charge only</option><option value="D">Discharge only</option></select></label>',
+            num('cycles', 'Cycles in this method', false),
+            muted('Optional review window after each phase, in minutes from the reported end.'),
+            cols(num('reviewMin', 'Earliest · min', false), num('reviewMax', 'Latest · min', false)),
+          ),
+        ),
         area('charge', 'Charge A, peak termination and units, input cap and trickle state'),
         area('discharge', 'Internal discharge A and module endpoint V'),
         area('limits', 'Time and temperature limits per phase, monitoring and cooling'),
         area('stops', 'Stop conditions and applicable emergency procedure'),
         area('criteria', 'Review criteria and comparison rules'),
       )
-    case 'start':
+    case 'cancelProtocol':
+      return show('Cancel remaining phases', notice('This withdraws current discharge credit.'), reason)
+    case 'start': {
+      const step = protocolStep(x, j)
+      const profile = step?.profile || j.profile
       return show(
         'Record manual start',
-        notice(
-          'Confirm the physical label and channel. This entry does not operate the F6. Do not use shared connections on a series pack.',
-        ),
-        details('Reviewed settings', info(j.profile), true),
+        muted('Record the actual start on the F6 for ' + x.id + ' · ' + x.location),
+        details('Method · ' + profile.ref, info(profile)),
+        step ? notice('Expected ' + step.phase + ' · cycle ' + step.cycle + ' of ' + step.total) : '',
+        step?.complete ? tick('restart', 'Record a new sequence.') : '',
         cols(
           pick(
             'channel',
@@ -1469,12 +1660,14 @@ function form(a, id) {
               channels.filter((c) => !inUse(s).some((v) => v.run.channel === c)).map((c) => [c, c]),
             ),
           ),
-          pick('phase', 'Task', { charge: 'NiMH charge', discharge: 'NiMH internal discharge' }),
+          pick('phase', 'Task', { charge: 'NiMH charge', discharge: 'NiMH internal discharge' }, step?.phase),
         ),
-        cols(num('cycle', 'Cycle number'), clock()),
+        cols(input('cycle', 'Cycle number', step?.cycle, 'text', true, 'inputmode="numeric"'), clock()),
         cols(num('setA', 'Set · A'), num('observedA', 'Observed · A')),
-        input('setup', 'Displayed settings, applicable limits and preparation'),
+        btn('Display matches saved method', 'sameSetup'),
+        area('setup', 'Displayed settings, limits and preparation'),
       )
+    }
     case 'end':
       return show(
         'Record ' + x.run.phase + ' end',
@@ -1505,26 +1698,32 @@ function form(a, id) {
         muted(
           'All four readings and the display message are required for a normal finish. Record a hold if uncertain.',
         ),
-        x.run.phase === 'discharge'
-          ? stack(
-              tick(
-                'comparable',
-                'Controlled charge, rest, current and endpoint verified. Exclude as-found and partial discharges.',
-                false,
-              ),
-              opt('group', 'Discharge comparison method · required if comparable'),
+        x.run.phase === 'discharge' && x.run.profile.order === 'DC' && x.run.cycle === 1
+          ? muted('First discharge · as-found baseline only.')
+          : x.run.phase === 'discharge'
+            ? stack(
+                tick(
+                  'comparable',
+                  'Controlled charge, rest, current and endpoint verified. Exclude as-found and partial discharges.',
+                  false,
+                ),
+                opt('group', 'Discharge comparison method · required if comparable', x.run.profile.ref),
+              )
+            : '',
+        x.run.profile.reviewMax
+          ? muted(
+              'Review ' + x.run.profile.reviewMin + '–' + x.run.profile.reviewMax + ' min after completion.',
             )
-          : '',
-        num(
-          'hours',
-          'Optional next ' + (x.run.phase === 'charge' ? 'cooling' : 'rebound') + ' check · hours',
-          false,
-        ),
+          : num(
+              'hours',
+              'Optional next ' + (x.run.phase === 'charge' ? 'cooling' : 'rebound') + ' check · hours',
+              false,
+            ),
       )
     case 'release':
       return show(
         'Channel ' + x.run.channel,
-        input('location', 'New physical location'),
+        input('location', 'New physical location', x.run.from),
         tick('confirm', 'I confirmed the channel is physically vacant.'),
       )
     case 'retention':
@@ -1541,7 +1740,7 @@ function form(a, id) {
     case 'recheck':
       return show(
         'Record ' + x.wait.kind,
-        notice('Start ' + dt(x.wait.start) + ' · due ' + dt(x.wait.due)),
+        notice('Start ' + dt(x.wait.start) + ' · review ' + reviewTime(x.wait)),
         clock(),
         cols(num('v', 'Observed · V'), num('temp', 'Temperature · °C')),
         tick(
@@ -1573,7 +1772,9 @@ function form(a, id) {
       return show(
         actual ? 'Record actual order' : 'Propose an order',
         notice(
-          'Physical slot 1 first, then slot 2, in verified block order. ' +
+          'Enter physical slots 1 to ' +
+            j.size +
+            ' in order. ' +
             (j.review?.direction || 'Confirm service mapping first.'),
         ),
         muted(
@@ -1592,12 +1793,42 @@ function form(a, id) {
                       .map((slot) =>
                         opt(
                           'slot' + slot,
-                          blockName(slot - 1, j.size) + ' · slot ' + slot + ' · label or serial',
+                          mappedBlock(slot, j.review?.blockMap) + ' · slot ' + slot + ' · label or serial',
                         ),
                       ),
                   ),
                 ),
               ),
+            )
+          : '',
+        !actual && selected(s, j).length > j.size
+          ? details(
+              'Choose ' + j.size + ' candidates',
+              stack(
+                ...selected(s, j).map(
+                  (v) =>
+                    '<label class="tick"><input type="checkbox" name="candidateId" value="' +
+                    esc(v.id) +
+                    '" ' +
+                    (j.plan?.ids.includes(v.id) ? 'checked' : '') +
+                    '><span>' +
+                    esc(
+                      [
+                        v.label,
+                        v.serial || v.id,
+                        v.screen.group,
+                        v.screen.v + ' V',
+                        v.screen.ir + ' mΩ',
+                        v.capacity && v.capacity.mah + ' mAh',
+                      ]
+                        .filter(Boolean)
+                        .join(' · '),
+                    ) +
+                    '</span></label>',
+                ),
+                btn('Use selected candidates', 'useSelection'),
+              ),
+              !j.plan,
             )
           : '',
         area(
@@ -1608,6 +1839,16 @@ function form(a, id) {
           nameList(ids),
           !actual,
         ),
+        !actual
+          ? stack(
+              btn('Suggest pairs', 'suggest'),
+              muted(
+                'Pairs neighbours by ' +
+                  (j.path === 'full' ? 'delivered mAh' : 'rested voltage') +
+                  '. Review resistance and unknowns before saving.',
+              ),
+            )
+          : '',
         actual && (j.actual || packById(s, j.packId)?.slots.some(Boolean))
           ? opt('removedLocation', 'Confirmed location for removed modules · required for substitutions')
           : '',
@@ -1729,12 +1970,18 @@ function report() {
       preinstall: j.qa,
     }),
     vehicleEvidence(),
+    layoutChanges(j.actual),
+    j.actual
+      ? muted('Fitted revision ' + j.actual.rev + ' · ' + j.actual.direction + ' · ' + j.actual.source)
+      : '',
     h(j.actual ? 'As built' : j.plan ? 'Proposed plan only' : 'Inventory only'),
     (j.actual || j.plan)?.stale ? notice('Review required · ' + (j.actual || j.plan).stale, 'bad') : '',
     ...list.map((id, i) => {
       const x = byId(s, id)
       return task(
-        (j.actual || j.plan ? 'Slot ' + (i + 1) + ' / ' + blockName(i, j.size) + ' · ' : '') +
+        (j.actual || j.plan
+          ? 'Slot ' + (i + 1) + ' / ' + mappedBlock(i + 1, (j.actual || j.plan).blockMap) + ' · '
+          : '') +
           x.label +
           ' · ' +
           (x.serial || x.id),
@@ -1749,7 +1996,9 @@ function report() {
               ' · limitations · ' +
               x.screen.external.uncertainty
             : '',
-          x.capacity ? x.capacity.mah + ' mAh' : '',
+          x.capacity ? x.capacity.mah + ' mAh · ' + x.capacity.group : '',
+          x.retention ? x.retention.drop + ' mV loss in ' + diff(x.retention.start, x.retention.end) : '',
+          x.load ? x.load.sag + ' mV sag at ' + x.load.amps + ' A for ' + x.load.seconds + ' s' : '',
           unknowns(x).length ? 'Unknown · ' + unknowns(x).join(', ') : '',
         ]
           .filter(Boolean)
@@ -1757,10 +2006,16 @@ function report() {
         '',
       )
     }),
-    h('Other holds and exclusions'),
+    members(s, j).some((x) => !list.includes(x.id)) ? h('Other holds and exclusions') : '',
     ...members(s, j)
       .filter((x) => !list.includes(x.id))
-      .map((x) => task(x.label, x.hold?.reason || x.grade, '')),
+      .map((x) =>
+        task(
+          x.label + ' · ' + x.id,
+          [x.hold?.reason || x.grade, decisionReason(x)].filter(Boolean).join(' · '),
+          '',
+        ),
+      ),
   )
 }
 function errors(error) {
@@ -1778,13 +2033,36 @@ document.addEventListener('click', async (e) => {
   if (saving) return
   const { go: a, id } = button.dataset
   try {
+    if (a === 'sameSetup') {
+      const phase = button.form.elements.phase.value
+      if (!phase) throw Error('Choose the observed phase first.')
+      const x = byId(s, editing.id)
+      const profile = protocolStep(x, j)?.profile || j.profile
+      button.form.elements.setup.value = [profile.ref, profile[phase], profile.limits].join(' · ')
+      button.form.elements.setup.dispatchEvent(new Event('input', { bubbles: true }))
+      return
+    }
+    if (a === 'quickSingle' || a === 'quickBatch') {
+      go('shelf')
+      form(a === 'quickSingle' ? 'single' : 'add', '')
+      return
+    }
     if (a === 'restoreDraft') {
-      const fields = JSON.parse(sessionStorage.getItem(draftKey(editing)) || '{}')
-      for (const field of $('#entry').elements) {
+      const form = button.form
+      const jobDraft = form.id === 'newjob'
+      const fields = JSON.parse(sessionStorage.getItem(jobDraft ? jobDraftKey() : draftKey(editing)) || '{}')
+      for (const field of form.elements) {
         if (field.type === 'radio') field.checked = fields[field.name] === field.value
         else if (field.type === 'checkbox') field.checked = false
         else if (field.name && field.type !== 'file' && Object.hasOwn(fields, field.name))
           field.value = fields[field.name]
+      }
+      if (jobDraft) {
+        form.querySelector('[name=start]:checked')?.dispatchEvent(new Event('change', { bubbles: true }))
+        form.elements.packId.dispatchEvent(new Event('change', { bubbles: true }))
+        if (fields.operator || fields.vehicle) form.querySelector('details').open = true
+        toast('Check the pack and job details before saving.')
+        return
       }
       if (editing.action === 'place') {
         $('#entry [name=packId]').dispatchEvent(new Event('change', { bubbles: true }))
@@ -1792,13 +2070,21 @@ document.addEventListener('click', async (e) => {
         if (slot) slot.value = fields.slot || ''
         else $('#entry [name=location]').value = fields.location || ''
       }
-      if ($('#entry [name=condition]'))
-        $('#readings').hidden = $('#entry [name=condition]').value === 'concern'
-      toast('Draft fields restored. Confirm the current record and review before saving.')
+      if (editing.action === 'externalScreen' && fields.alternative) {
+        const box = $('#entry [name=alternative]')
+        box.checked = true
+        box.closest('details').open = true
+      }
+      if (editing.action === 'profile' && fields.order)
+        $('#entry [name=order]').closest('details').open = true
+      if (form.elements.condition)
+        form.elements.condition.dispatchEvent(new Event('input', { bubbles: true }))
+      button.parentElement.remove()
+      toast('Draft restored. Check values before saving.')
       return
     }
     if (a === 'discardDraft') {
-      sessionStorage.removeItem(draftKey(editing))
+      sessionStorage.removeItem(button.form.id === 'newjob' ? jobDraftKey() : draftKey(editing))
       button.parentElement.remove()
       return
     }
@@ -1860,24 +2146,64 @@ document.addEventListener('click', async (e) => {
       searchRecords()
       return
     }
+    if (a === 'selectStock' || a === 'clearStock') {
+      for (const box of button.form.querySelectorAll('[name=stockId]')) box.checked = a === 'selectStock'
+      return
+    }
+    if (a === 'useSelection') {
+      const ids = new FormData($('#entry')).getAll('candidateId')
+      if (ids.length !== j.size) throw Error('Select exactly ' + j.size + ' candidates.')
+      const order = $('#entry [name=order]')
+      order.value = nameList(ids)
+      order.dispatchEvent(new Event('input', { bubbles: true }))
+      button.closest('details').open = false
+      order.focus()
+      return
+    }
+    if (a === 'suggest') {
+      const fields = Object.fromEntries(new FormData($('#entry')))
+      const locks = fields.lockedSlots
+        .split(/[,\s]+/)
+        .filter(Boolean)
+        .map(Number)
+      if (locks.some((slot) => !Number.isInteger(slot) || slot < 1 || slot > j.size))
+        throw Error('Check the slot numbers to lock.')
+      const ids = orderIds(fields, false)
+      const keep = [...new Set([...(j.plan?.lockedSlots || []), ...locks])]
+      const plan = { ids: [...ids], lockedSlots: keep }
+      for (const slot of j.plan?.lockedSlots || []) plan.ids[slot - 1] = j.plan.ids[slot - 1]
+      const proposed = suggestOrder(s, { ...j, plan }, ids)
+      const order = $('#entry [name=order]')
+      order.value = nameList(proposed)
+      order.dispatchEvent(new Event('input', { bubbles: true }))
+      $('#preview').innerHTML = mapView({
+        ids: proposed,
+        blockMap: j.review?.blockMap,
+        rev: 'suggestion',
+        at: new Date(),
+      })
+      return
+    }
     if (a === 'preview') {
       const ids = orderIds(Object.fromEntries(new FormData($('#entry'))), editing.action === 'actual')
       if (ids.length !== j.size || new Set(ids).size !== j.size)
         throw Error('Enter ' + j.size + ' unique labels.')
-      $('#preview').innerHTML = mapView({ ids, rev: 'preview', at: new Date() })
+      $('#preview').innerHTML = mapView({ ids, blockMap: j.review?.blockMap, rev: 'preview', at: new Date() })
       return
     }
-    if (['backup', 'csv', 'export'].includes(a)) {
+    if (['backup', 'csv', 'export', 'audit'].includes(a)) {
       const file = await (await api(a)).blob()
       const link = document.createElement('a')
       link.href = URL.createObjectURL(file)
       link.download =
         'module-bench-' +
+        a +
+        '-' +
         s.version +
         '-' +
         Date.now() +
         '.' +
-        { backup: 'sqlite', csv: 'csv', export: 'json' }[a]
+        { backup: 'sqlite', csv: 'csv', export: 'json', audit: 'json' }[a]
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 30000)
       if (a === 'backup') localStorage.setItem('backup', new Date().toISOString())
@@ -1891,6 +2217,12 @@ document.addEventListener('click', async (e) => {
 })
 document.addEventListener('change', async (e) => {
   const field = e.target
+  if (field.name === 'start' && field.form?.id === 'newjob') {
+    const repair = field.value === 'fault'
+    $('#faultEntry').hidden = !repair
+    field.form.elements.fault.required = repair
+    field.form.elements.fault.disabled = !repair
+  }
   if (field.name === 'packId' && field.form?.id === 'newjob') $('#newSize').hidden = !!field.value
   if (field.name === 'packId' && editing?.action === 'place' && field.form?.id === 'entry') {
     const pack = packById(s, field.value)
@@ -1899,7 +2231,19 @@ document.addEventListener('change', async (e) => {
           'slot',
           'Empty slot',
           Object.fromEntries(
-            pack.slots.flatMap((x, i) => (x ? [] : [[i + 1, i + 1 + ' · ' + blockName(i, pack.size)]])),
+            pack.slots.flatMap((x, i) =>
+              x
+                ? []
+                : [
+                    [
+                      i + 1,
+                      i +
+                        1 +
+                        ' · ' +
+                        blockName(slotOrder(pack.size, pack.blockMap).indexOf(i + 1), pack.size),
+                    ],
+                  ],
+            ),
           ),
         )
       : input('location', 'Shelf location', 'Shelf')
@@ -1916,14 +2260,27 @@ document.addEventListener('change', async (e) => {
 })
 document.addEventListener('input', (e) => {
   const field = e.target
+  if (field.name === 'phase' && editing?.action === 'start') field.form.elements.setup.value = ''
   if (field.name === 'filter')
     for (const card of document.querySelectorAll('[data-match]'))
       card.hidden = !card.dataset.match.includes(field.value.trim().toLowerCase())
   if (field.name === 'lookup') searchRecords(field.value)
-  if (field.name === 'condition') $('#readings').hidden = field.value === 'concern'
-  if (field.name === 'order' || /^slot\d+$/.test(field.name)) $('#preview').innerHTML = ''
+  if (field.name === 'condition') {
+    const concern = field.value === 'concern'
+    $('#readings').hidden = concern
+    field.form.elements.notes.required = concern
+    field.form.querySelector('[data-next]')?.toggleAttribute('hidden', concern)
+  }
+  if ($('#preview') && (field.name === 'order' || /^slot\d+$/.test(field.name))) {
+    $('#preview').innerHTML = ''
+    $('#entry [name=confirm]').checked = false
+  }
 })
 document.addEventListener('input', (event) => {
+  if (event.target.form?.id === 'newjob') {
+    sessionStorage.setItem(jobDraftKey(), JSON.stringify(Object.fromEntries(new FormData(event.target.form))))
+    return
+  }
   if (event.target.form?.id !== 'entry' || !editing?.action) return
   sessionStorage.setItem(draftKey(editing), JSON.stringify(Object.fromEntries(new FormData($('#entry')))))
 })
@@ -1955,6 +2312,10 @@ document.addEventListener('submit', async (e) => {
     }
     if (modal.open) modal.querySelector('#error').textContent = ''
     const command = { ...data, action: edit.action, job: j?.id, id: edit.id || undefined }
+    if (edit.action === 'linkStock') {
+      command.ids = new FormData(f).getAll('stockId')
+      delete command.stockId
+    }
     if (edit.action === 'newPack') command.action = 'pack'
     if (edit.action === 'assign')
       Object.assign(command, { action: 'place', packId: packFocus, slot: edit.id, id: data.moduleId })
@@ -1982,6 +2343,7 @@ document.addEventListener('submit', async (e) => {
     }
     if (['plan', 'actual'].includes(edit.action)) {
       command.ids = orderIds(data, edit.action === 'actual')
+      delete command.candidateId
       for (const name of Object.keys(command)) if (/^slot\d+$/.test(name)) delete command[name]
     }
     if (['vehicle', 'diagnostic'].includes(edit.action))
@@ -1992,7 +2354,7 @@ document.addEventListener('submit', async (e) => {
         body: JSON.stringify({ version: edit.version, token: edit.token, command }),
       })
     ).json()
-    if (!creating) sessionStorage.removeItem(draftKey(edit))
+    sessionStorage.removeItem(creating ? jobDraftKey() : draftKey(edit))
     s = response.state
     j = context(s, command.action === 'job' ? response.focus : j?.id)
     if (modal.open) modal.close()
@@ -2002,6 +2364,8 @@ document.addEventListener('submit', async (e) => {
     else if (edit.action === 'newPack') go('slots', response.focus)
     else if (edit.action === 'singleJob') go('job', response.focus)
     else if (edit.action === 'assign' || (edit.action === 'place' && page === 'slots')) go('slots', packFocus)
+    else if (['profile', 'path', 'reuseProfile'].includes(edit.action) && page === 'module')
+      go('module', m.id)
     else if (edit.action === 'single') go('module', s.modules.at(-1).id)
     else if (edit.id) go('module', edit.id)
     else
@@ -2009,6 +2373,7 @@ document.addEventListener('submit', async (e) => {
         {
           job: 'today',
           add: 'inventory',
+          linkStock: 'inventory',
           plan: 'pack',
           actual: 'checks',
           profile: 'bench',
@@ -2018,6 +2383,10 @@ document.addEventListener('submit', async (e) => {
           review: 'today',
         }[command.action] || page,
       )
+    if (edit.action === 'decision' && e.submitter?.dataset.decide && nextDecision(m)) {
+      form('decision', nextDecision(m).id)
+      return
+    }
     if (edit.action === 'screen' && e.submitter?.dataset.next && !m.hold && nextScreen(m)) {
       const last = m.label
       form('screen', nextScreen(m).id)
@@ -2029,7 +2398,10 @@ document.addEventListener('submit', async (e) => {
     }
     toast('Saved ' + (m ? m.label + ' · ' : '') + 'revision ' + s.version)
   } catch (error) {
-    if (error.status === 409 && !creating) {
+    if (error.status === 409 && creating) {
+      sessionStorage.setItem(jobDraftKey(), JSON.stringify(data))
+      errors(Error('Workshop changed. Refresh and restore the unsaved fields to review the latest pack.'))
+    } else if (error.status === 409) {
       sessionStorage.setItem(draftKey(edit), JSON.stringify(data))
       errors(
         Error(
@@ -2076,7 +2448,7 @@ function decisionReason(x) {
 }
 function comparison(x) {
   if (!x.screen) return ''
-  const pool = members(s, j).filter((t) => t.screen && !t.hold && t.screen.group === x.screen.group)
+  const pool = members(s, j).filter((t) => t.screen && !t.hold && screenKey(t.screen) === screenKey(x.screen))
   if (pool.length < 2) return muted('No other module has a screen in this group.')
   const median = (key) => {
     const a = pool.map((t) => t.screen[key]).sort((a, b) => a - b),
@@ -2113,7 +2485,7 @@ function comparison(x) {
             ? 'Hold · ' + t.hold.reason
             : !r
               ? 'Screen missing'
-              : r.group !== x.screen.group
+              : screenKey(r) !== screenKey(x.screen)
                 ? 'Different comparison group'
                 : ''
           const reading = r ? r.ir + ' mΩ / ' + r.v + ' V' : ''
@@ -2126,6 +2498,16 @@ function comparison(x) {
     ),
   )
 }
+function nextDecision(x) {
+  return members(s, j).find(
+    (other) =>
+      other.id !== x.id &&
+      other.grade === 'pending' &&
+      !gaps(other, j).length &&
+      x.screen &&
+      screenKey(other.screen) === screenKey(x.screen),
+  )
+}
 function nextScreen(x) {
   return members(s, j).find(
     (t) =>
@@ -2135,7 +2517,10 @@ function nextScreen(x) {
 function originalBlocks() {
   if (!j.diagnostic) return ''
   const d = j.diagnostic
-  const pairNumbers = d.block ? [d.block * 2 - 1, d.block * 2] : []
+  const pairNumbers =
+    d.block && j.review?.direction
+      ? slotOrder(j.size, j.review.blockMap).slice(d.block * 2 - 2, d.block * 2)
+      : []
   const original = members(s, j).filter(
     (x) => x.source === d.source && pairNumbers.includes(Number(x.origin)),
   )
@@ -2143,9 +2528,9 @@ function originalBlocks() {
     'Initial fault record · ' + (d.block ? 'block ' + d.block : 'no confirmed block'),
     stack(
       info(d),
-      d.block
+      pairNumbers.length
         ? muted(
-            'For a verified consecutive map, compare original slots ' +
+            'Compare original slots ' +
               pairNumbers.join(' and ') +
               '. Check the whole block and sense circuit. This does not identify the cause.',
           )

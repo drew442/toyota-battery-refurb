@@ -60,7 +60,15 @@ export function openStore(path = location()) {
       throw error
     }
   }
-  return { db, state, save, close: () => db.close() }
+  function audit() {
+    const entries = db.prepare('SELECT revision, at, command FROM events ORDER BY revision').all()
+    return {
+      format: 'module-bench-events-v1',
+      revision: entries.at(-1)?.revision ?? 0,
+      events: entries.map(({ revision, at, command }) => ({ revision, at, command: JSON.parse(command) })),
+    }
+  }
+  return { db, state, save, audit, close: () => db.close() }
 }
 export function verify(path) {
   requireThat(existsSync(path), 'File missing')

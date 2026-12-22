@@ -1,0 +1,178 @@
+"""Repair an existing odd-size training pack through the browser, using a disposable service."""
+import os
+import subprocess
+import tempfile
+import uuid
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def existing_pack(api, base):
+    """Record the donor and original screens before the physical build."""
+    state = api.get(base + "/api/state").json()["state"]
+    assert state["version"] == 0
+
+    def save(action, **fields):
+        nonlocal state
+        response = api.post(
+            base + "/api/action",
+            headers={"X-Workshop": "1"},
+            data={"version": state["version"], "token": str(uuid.uuid4()),
+                  "command": {"action": action, **fields}},
+        )
+        assert response.ok, response.text()
+        state = response.json()["state"]
+
+    originals = [
+        dict(label=f"{slot:02}", serial=f"000SIM-{slot:02}", source="Training pack",
+             origin=str(slot), location="Training shelf")
+        for slot in range(1, 22)
+    ]
+    donors = [
+        dict(label=label, serial="000SIM-" + label, source="Training lot", location="Spare shelf")
+        for label in ("D08", "D21")
+    ]
+    save("add", job="shelf", rows=originals + donors)
+    for module in state["modules"]:
+        save("screen", job="shelf", id=module["id"], at=module["created"], condition="clear",
+             v=7.8, ir=7, temp=23, group="Training", location=module["location"])
+        save("decision", job="shelf", id=module["id"], grade="candidate", reason="Simulation only")
+    save("job", start="built", path="fast", name="Training pack", size=21)
+    job = state["jobs"][0]["id"]
+    for module in state["modules"][:21]:
+        save("link", job=job, id=module["id"])
+    save("review", job=job, direction="Simulation reference end")
+    save("actual", job=job, ids=state["jobs"][0]["moduleIds"], source="Training build", confirm=True)
+    return state
+
+
+def repair(browser, base, width):
+    page = browser.new_page(viewport={"width": width, "height": 850})
+    page.set_default_timeout(4500)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    initial = existing_pack(page.request, base)
+    pack = initial["packs"][0]
+    page.goto(base)
+
+    def click(name):
+        page.get_by_role("button", name=name, exact=True).first.click()
+
+    def field(name, value):
+        page.locator(f'[name="{name}"]').fill(value)
+
+    def save():
+        with page.expect_response(base + "/api/action") as result:
+            page.locator("#entry button.primary").last.click()
+        assert result.value.ok, result.value.text()
+        expect(page.locator("dialog")).not_to_be_visible()
+
+    def check_width():
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+    click("Packs")
+    click("New job")
+    expect(page.locator("[name=packId]")).to_have_value(pack["id"])
+    page.check("[name=start][value=fault]")
+    page.check("[name=path][value=fast]")
+    field("name", "Synthetic repair")
+    field("fault", "Training fault")
+    click("Create job")
+    click("Record diagnostics")
+    field("source", pack["name"])
+    field("block", "4")
+    field("series", " ".join(["15.2"] * 10))
+    field("context", "Simulation with confirmed map")
+    save()
+    click("Pack")
+    click("Set slot direction")
+    field("direction", "Simulation reference end")
+    save()
+    click("Modules")
+    click("Link shelf stock")
+    page.get_by_label("D08 · 000SIM-D08", exact=False).check()
+    page.get_by_label("D21 · 000SIM-D21", exact=False).check()
+    save()
+    click("Pack")
+    click("Review order")
+    labels = [module["label"] for module in initial["modules"][:21]]
+    labels[7], labels[20] = "D08", "D21"
+    field("order", ", ".join(labels))
+    field("reason", "Fictional replacement from a matched group")
+    field("lockedSlots", "8, 21")
+    click("Suggest pairs")
+    expect(page.locator("#preview")).to_contain_text("suggestion")
+    click("Compare pairs")
+    expect(page.locator("#preview article.tile")).to_have_count(10)
+    expect(page.locator("#preview")).to_contain_text("Unpaired · slot 21")
+    page.check("#entry [name=confirm]")
+    save()
+
+    click("Record actual order")
+    serials = [module["serial"] for module in initial["modules"][:21]]
+    serials[7], serials[20] = "000SIM-D08", "000SIM-D21"
+    field("order", "\n".join(serials))
+    field("removedLocation", "Training returns")
+    field("source", "Fictional independent build check")
+    page.check("#entry [name=confirm]")
+    save()
+    click("Pack")
+    expect(page.locator("main")).to_contain_text("Changed blocks · 4")
+    expect(page.locator("main")).to_contain_text("Unpaired slot changed · 21")
+    check_width()
+    click("Checks")
+    click("Print report")
+    expect(page.locator("main")).to_contain_text("Changed blocks · 4")
+    expect(page.locator("main")).to_contain_text("Unpaired slot changed · 21")
+    expect(page.locator("main")).to_contain_text("Slot 8 / Block 4 · D08 · 000SIM-D08")
+    expect(page.locator("main")).to_contain_text("Slot 21 / Unpaired · D21 · 000SIM-D21")
+    expect(page.locator("main")).not_to_contain_text("Block 11")
+    check_width()
+    page.reload()
+    page.get_by_role("heading", name="Synthetic repair", exact=True).wait_for()
+    final = page.request.get(base + "/api/state").json()["state"]
+    original, repair_job = final["jobs"]
+    assert original["actual"]["ids"] == pack["slots"]
+    assert original["actual"]["stale"]
+    assert repair_job["actual"]["changedBlocks"] == [4]
+    assert repair_job["actual"]["changedUnpaired"]
+    assert original["moduleIds"][0] == repair_job["moduleIds"][0] == pack["slots"][0]
+    assert final["packs"][0]["slots"] == repair_job["actual"]["ids"]
+    for slot, donor in ((8, 21), (21, 22)):
+        assert final["packs"][0]["slots"][slot - 1] == initial["modules"][donor]["id"]
+        removed = final["modules"][slot - 1]
+        assert removed["location"] == "Training returns"
+        assert removed["history"][-1]["action"] == "removed from build"
+    assert len(final["modules"]) == 23
+    assert not errors, errors
+    page.close()
+    print(f"OK {width} px · existing 21-slot repair, substitution, block 4, unpaired slot and report")
+
+
+def run(exercise=repair):
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.getenv("CHROME") or None)
+        for width in (360, 1366):
+            with tempfile.TemporaryDirectory() as data:
+                process = subprocess.Popen(
+                    ["node", "--input-type=module", "-e", """
+                        import { service } from './app/server.mjs'
+                        const app = service()
+                        app.listen(0, '127.0.0.1', () => console.log(app.address().port))
+                    """],
+                    cwd=ROOT, stdout=subprocess.PIPE, text=True,
+                    env={**os.environ, "DATA_DIR": data, "BENCH_HOST": "", "BENCH_KEY": ""},
+                )
+                try:
+                    exercise(browser, "http://127.0.0.1:" + str(int(process.stdout.readline())), width)
+                finally:
+                    process.terminate()
+                    process.wait(timeout=10)
+        browser.close()
+
+
+if __name__ == "__main__":
+    run()

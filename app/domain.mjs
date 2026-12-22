@@ -19,6 +19,19 @@ export const checks = {
 // The shelf is a work area for loose stock. It never occupies a job or a vehicle.
 export const packSizes = [20, 21, 28, 30, 32, 34, 38, 40]
 export const blockCount = (j) => Math.floor(j.size / 2)
+export const slotOrder = (size, map) => map || Array.from({ length: size }, (_, i) => i + 1)
+function reviewedMap(j, p) {
+  if (!p.blockMap) return null
+  text(p.ref, 'Vehicle diagram and revision')
+  const slots = text(p.blockMap, 'Slots in monitored block order', 500)
+    .split(/[,\s]+/)
+    .map((slot) => integer(slot, 'Physical slot', 1, j.size))
+  must(
+    slots.length === j.size && new Set(slots).size === j.size,
+    'Enter each physical slot exactly once in monitored block order.',
+  )
+  return slots
+}
 export const packById = (s, id) => s.packs.find((p) => p.id === id)
 export const fittedIn = (s, id) => s.packs.find((p) => p.slots.includes(id))
 export const isFitted = (s, m) => !!fittedIn(s, m.id)
@@ -105,6 +118,7 @@ function place(s, p, now) {
   must(p.packId === 'shelf' || target, 'Select a pack or the shelf.')
   const slot = target ? integer(p.slot, 'slot', 1, target.size) : null
   if (target) {
+    must(!activeProtocol(m), 'Finish or cancel the phase sequence before fitting this module.')
     must(!target.slots[slot - 1], 'Slot occupied. Move its module first.')
     must(
       !m.hold && !s.jobs.some((j) => j.packId === target.id && j.hold),
@@ -137,6 +151,7 @@ function changeJobList(s, p, now) {
         (m) =>
           m.run?.job === j.id ||
           m.wait?.job === j.id ||
+          (activeProtocol(m) && m.protocol.job === j.id) ||
           (((m.run && !m.run.job) || (m.wait && !m.wait.job)) && m.job === j.id),
       ),
       'Finish active tests or readings in this job.',
@@ -211,8 +226,88 @@ export const selected = (s, j) =>
   )
 export const forMap = (s, j) => j.actual?.ids.map((id) => byId(s, id)) ?? []
 export const dueAt = (iso, h) => new Date(Date.parse(iso) + Math.round(3600000 * h)).toISOString()
+const activeProtocol = (m) => m.protocol && !m.protocol.complete
+
+// A saved sequence only checks observations. A reminder never advances a phase.
+function protocolFields(p) {
+  const provided = (v) => v != null && v !== ''
+  if (!provided(p.order)) {
+    must(![p.cycles, p.reviewMin, p.reviewMax].some(provided), 'Select the phase order first.')
+    return {}
+  }
+  const order = one(p.order, ['CD', 'DC', 'C', 'D'])
+  const cycles = integer(p.cycles, 'Number of cycles', 1, 1000)
+  if (![p.reviewMin, p.reviewMax].some(provided)) return { order, cycles }
+  const reviewMin = value(p.reviewMin, 'Earliest review in minutes', 0, 600000)
+  const reviewMax = value(p.reviewMax, 'Latest review in minutes', reviewMin, 600000)
+  must(reviewMax > reviewMin, 'The review window must end after it starts.')
+  return { order, cycles, reviewMin, reviewMax }
+}
+
+export function protocolStep(m, j) {
+  const active = activeProtocol(m)
+  const profile = active ? m.protocol.profile : j.profile
+  if (!profile?.order) return null
+  const index = active ? m.protocol.completed : 0
+  return {
+    profile,
+    phase: profile.order[index % profile.order.length] === 'C' ? 'charge' : 'discharge',
+    cycle: Math.floor(index / profile.order.length) + 1,
+    total: profile.cycles,
+    complete: !!m.protocol?.complete,
+  }
+}
+
+export function dischargeTrend(m) {
+  const previous = m.previousCapacity
+  const current = m.capacity
+  if (m.hold || !previous || !current || previous.group !== current.group) return null
+  return {
+    previous: previous.mah,
+    current: current.mah,
+    gain: current.mah - previous.mah,
+    group: current.group,
+  }
+}
+
+// Older readings used the RC3563 screen. Other AC methods stay in their own groups.
+export function screenKey(screen) {
+  return JSON.stringify([screen.group, screen.alternative || null])
+}
+
+// Only arrange a complete operator selection. Preserve locked slots and the odd final slot.
+export function suggestOrder(s, j, ids) {
+  const items = scope(s, j, ids)
+  eligible(s, j, items)
+  const locked = new Set(j.plan?.lockedSlots || [])
+  const order = [...ids]
+  for (const slot of locked)
+    must(order[slot - 1] === j.plan.ids[slot - 1], 'Restore locked slots before suggesting pairs.')
+  const metric = j.path === 'full' ? (m) => m.capacity.mah : (m) => m.screen.v
+  const positions = slotOrder(j.size, j.review.blockMap).slice(0, 2 * blockCount(j))
+  const free = positions.filter((slot) => !locked.has(slot)).map((slot) => items[slot - 1])
+  free.sort((a, b) => metric(a) - metric(b))
+  // Complete partly locked pairs first, then pair neighbours in sorted order.
+  for (const [index, slot] of positions.entries()) {
+    const partner = positions[index ^ 1]
+    if (locked.has(slot) || !locked.has(partner)) continue
+    const gap = (m) => Math.abs(metric(m) - metric(items[partner - 1]))
+    const original = items[slot - 1]
+    const nearest = free.reduce(
+      (best, m) => (gap(m) < gap(best) ? m : best),
+      free.includes(original) ? original : free[0],
+    )
+    order[slot - 1] = nearest.id
+    free.splice(free.indexOf(nearest), 1)
+  }
+  for (const [index, slot] of positions.entries()) {
+    if (!locked.has(slot) && !locked.has(positions[index ^ 1])) order[slot - 1] = free.shift().id
+  }
+  return order
+}
+
 export function pair(a, b) {
-  const same = a.screen && b.screen && a.screen.group === b.screen.group
+  const same = a.screen && b.screen && screenKey(a.screen) === screenKey(b.screen)
   const c = a.capacity,
     d = b.capacity,
     x = a.load,
@@ -228,6 +323,7 @@ export function pair(a, b) {
 export function gaps(m, j) {
   const missing = []
   if (m.hold) missing.push('resolve hold')
+  if (activeProtocol(m)) missing.push('finish or cancel the phase sequence')
   if (m.run) missing.push('confirm channel release')
   if (!m.screen) missing.push('current visual, compatibility, voltage and AC resistance checks')
   if (m.wait) missing.push('pending ' + m.wait.kind + ' check')
@@ -249,6 +345,10 @@ export function advice(m, j) {
   if (m.hold) return 'Hold · ' + m.hold.reason
   if (m.run) return m.run.finished ? 'Confirm channel vacancy' : 'Check F6 ' + m.run.channel + ' display'
   if (m.wait) return 'Record ' + m.wait.kind + ' reading'
+  if (activeProtocol(m)) {
+    const step = protocolStep(m, j)
+    return 'Record ' + step.phase + ' · cycle ' + step.cycle + ' of ' + step.total
+  }
   if (m.grade === 'reject') return 'Keep out of the candidate list'
   if (m.grade === 'spare') return 'Keep on the shelf'
   if (m.grade === 'candidate' && !gaps(m, j).length) return 'Available for planning'
@@ -279,6 +379,8 @@ function reset(m) {
     grade: 'pending',
     screen: null,
     capacity: null,
+    previousCapacity: null,
+    protocol: null,
     retention: null,
     load: null,
     wait: null,
@@ -351,8 +453,8 @@ function eligible(s, j, items) {
   must(!j.hold && j.review, 'Record the pack fault and slot direction first.')
   for (const m of items) must(m.grade === 'candidate' && !gaps(m, j).length, m.label + ' needs review.')
   must(
-    new Set(items.map((m) => m.screen.group)).size === 1,
-    'Use a common RC3563 preparation and comparison group.',
+    new Set(items.map((m) => screenKey(m.screen))).size === 1,
+    'Use a common AC method, preparation and comparison group.',
   )
   if (j.path === 'full') {
     for (const key of ['capacity', 'load', 'retention'])
@@ -435,6 +537,20 @@ export function apply(s, p, now) {
       'Use a pack job for this action.',
     )
   }
+  if (act === 'linkStock') {
+    must(!isBench(j) && Array.isArray(p.ids) && p.ids.length, 'Choose loose modules to link.')
+    const stock = p.ids.map((id) => byId(s, id))
+    must(
+      new Set(p.ids).size === p.ids.length &&
+        stock.every((m) => m && !isFitted(s, m) && !j.moduleIds.includes(m.id)),
+      'Select distinct loose modules outside this job.',
+    )
+    for (const m of stock) {
+      j.moduleIds.push(m.id)
+      record(m, 'linked', now, { job: j.id }, j)
+    }
+    return j.id
+  }
   if (act === 'link') {
     const m = byId(s, p.id)
     must(m && !isBench(j) && !j.moduleIds.includes(m.id), 'Select a module outside this job.')
@@ -454,7 +570,7 @@ export function apply(s, p, now) {
   if (act === 'transfer') {
     const m = byId(s, p.id)
     must(
-      m && m.job !== j.id && !m.run && !m.hold && !m.wait && !isFitted(s, m),
+      m && m.job !== j.id && !m.run && !m.hold && !m.wait && !activeProtocol(m) && !isFitted(s, m),
       'Only a released, unheld loose module can transfer.',
     )
     const old = context(s, m.job)
@@ -516,6 +632,7 @@ export function apply(s, p, now) {
       must(!j.hold, 'Resolve the recorded issue first.')
       j.review = {
         ref: optional(p.ref),
+        blockMap: reviewedMap(j, p),
         direction:
           j.start === 'stock'
             ? optional(p.direction)
@@ -546,7 +663,7 @@ export function apply(s, p, now) {
       ])
         text(p[k], k, 800)
       if (p.provenance) one(p.provenance, ['workshop', 'community', 'manual', 'combined'])
-      j.profile = { ...p, at: now }
+      j.profile = { ...p, ...protocolFields(p), at: now }
       break
     case 'path':
       j.path = one(p.path, Object.keys(paths))
@@ -581,6 +698,7 @@ export function apply(s, p, now) {
         ids: [...p.ids],
         at: now,
         direction: j.review.direction,
+        blockMap: j.review.blockMap || null,
         reason: text(p.reason, 'Plan review and accepted uncertainties', 1000),
         lockedSlots,
         rev: j.versions.length + 1,
@@ -595,7 +713,10 @@ export function apply(s, p, now) {
     case 'actual': {
       must(j.review?.direction, 'Confirm physical block numbering and direction before mapping.')
       const items = scope(s, j, p.ids)
-      must(!items.some((m) => m.run || m.wait), 'Reconcile occupied channels and pending readings.')
+      must(
+        !items.some((m) => m.run || m.wait || activeProtocol(m)),
+        'Reconcile occupied channels, phase sequences and pending readings.',
+      )
       must(p.confirm === true, 'Confirm the actual physical order.')
       if (j.start !== 'built') {
         must(
@@ -614,22 +735,35 @@ export function apply(s, p, now) {
         const location = text(p.removedLocation, 'Confirmed location for removed modules')
         for (const m of removed) {
           m.location = location
-          record(m, 'removed from build', now, { layout: j.actual.rev, location }, j)
+          const slot = target.slots.indexOf(m.id) + 1
+          const layout = j.actual?.ids[slot - 1] === m.id ? j.actual.rev : null
+          record(m, 'removed from build', now, { packId: target.id, slot, layout, location }, j)
         }
       }
+      const slots = slotOrder(j.size, j.review.blockMap)
+      const hasMap = target.slots.some(Boolean)
+      const changed = (i) =>
+        (hasMap && target.slots[i] !== p.ids[i]) || (j.actual && j.actual.ids[i] !== p.ids[i])
       j.actual = {
         labels: items.map((m) => m.label),
         ids: [...p.ids],
         at: now,
         source: text(p.source, 'Verification or build record'),
-        changedBlocks: Array.from({ length: blockCount(j) }, (_, i) => i + 1).filter(
-          (block) => j.actual && [2 * block - 2, 2 * block - 1].some((i) => j.actual.ids[i] !== p.ids[i]),
+        changedBlocks: Array.from({ length: blockCount(j) }, (_, i) => i + 1).filter((block) =>
+          slots.slice(2 * block - 2, 2 * block).some((slot) => changed(slot - 1)),
         ),
+        changedUnpaired: j.size % 2 === 1 && !!changed(slots.at(-1) - 1),
         direction: j.review.direction,
+        blockMap: j.review.blockMap || null,
         rev: j.versions.length + 1,
         stale: null,
       }
       j.versions.push({ kind: 'actual', ...j.actual })
+      if (JSON.stringify(target.blockMap || null) !== JSON.stringify(j.actual.blockMap)) {
+        invalidatePack(s, j, 'Monitored block map changed')
+      }
+      target.blockMap = j.actual.blockMap
+      target.mapRef = j.review.ref
       writeSlots(s, target, [...p.ids], now, j)
       items.forEach((m, i) => {
         m.location = target.name + ' · slot ' + (i + 1)
@@ -742,6 +876,8 @@ function moduleAction(s, j, m, act, p, now) {
       const condition = one(p.condition, ['clear', 'concern'])
       let external
       if (act === 'externalScreen') {
+        must(!p.alternative || p.alternative === true, 'Confirm the alternative AC method.')
+        must(p.alternative || (!p.qualification && !p.frequencyHz), 'Select the alternative meter option.')
         external = {
           source: text(p.source, 'Evidence reference'),
           instrument: text(p.instrument, 'Instrument and range'),
@@ -767,7 +903,17 @@ function moduleAction(s, j, m, act, p, now) {
           ir,
           at,
           temp: temp(p.temp),
-          group: text(p.group, 'RC3563 comparison group'),
+          group: text(p.group, 'AC comparison group'),
+          ...(external && p.alternative
+            ? {
+                alternative: {
+                  method: external.method,
+                  instrument: external.instrument,
+                  frequencyHz: value(p.frequencyHz, 'AC test frequency in Hz', 0.001),
+                  reference: text(p.qualification, 'Reviewed four-wire AC method and revision'),
+                },
+              }
+            : {}),
           notes: optional(p.notes),
           ...(external ? { external } : {}),
         }
@@ -798,25 +944,46 @@ function moduleAction(s, j, m, act, p, now) {
       ready()
       loose()
       idle()
-      must(j.profile && m.screen, 'Save the screen and the bench method first.')
+      const step = protocolStep(m, j)
+      const profile = step?.profile || j.profile
+      must(profile && m.screen, 'Save the screen and the bench method first.')
       must(!['reject', 'spare'].includes(m.grade), 'Return to retest first.')
       one(p.channel, channels)
       must(!inUse(s).some((x) => x.run.channel === p.channel), 'Channel is already occupied.')
       const phase = one(p.phase, ['charge', 'discharge'])
+      const cycle = integer(p.cycle, 'Cycle', 1, 1000)
+      const earliest = step ? Math.max(Date.parse(m.screen.at), Date.parse(m.lastPhaseAt) || 0) : 0
+      const start = moment(p.at, now, earliest)
+      if (step) {
+        must(!step.complete || p.restart === true, 'Confirm a new phase sequence.')
+        must(
+          step.phase === phase && step.cycle === cycle,
+          'Expected ' + step.phase + ' in cycle ' + step.cycle + '.',
+        )
+        if (activeProtocol(m)) {
+          must(!context(s, m.protocol.job)?.hold, 'Resolve the original job hold first.')
+        } else {
+          m.protocol = { job: j.id, profile: structuredClone(profile), completed: 0, complete: false }
+        }
+      } else m.protocol = null
       m.run = {
         job: j.id,
         phase,
         channel: p.channel,
-        start: moment(p.at, now),
-        cycle: integer(p.cycle, 'Cycle', 1, 1000),
+        from: m.location,
+        start,
+        cycle,
         setA: value(p.setA, 'set current', 0.001, 100),
         observedA: value(p.observedA, 'observed current', 0, 100),
-        setup: text(p.setup, 'Displayed parameters'),
-        profile: structuredClone(j.profile),
+        setup: text(p.setup, 'Displayed parameters', 2000),
+        profile: structuredClone(profile),
         finished: false,
       }
       m.location = 'F6 ' + p.channel
-      if (phase === 'discharge') m.capacity = null
+      if (phase === 'discharge') {
+        m.previousCapacity = m.capacity
+        m.capacity = null
+      }
       m.retention = m.load = null
       invalidate()
       break
@@ -828,6 +995,7 @@ function moduleAction(s, j, m, act, p, now) {
       const stop = one(p.stop, ['normal', 'timeout', 'protection', 'heat', 'aborted', 'uncertain'])
       r.finished = true
       r.ended = at
+      m.lastPhaseAt = at
       r.stop = stop
       if (stop !== 'normal') {
         problem(m, 'Interrupted or abnormal phase · ' + stop, now)
@@ -845,20 +1013,28 @@ function moduleAction(s, j, m, act, p, now) {
           (r.phase === 'discharge' && mah > 6500)
         )
           problem(m, 'Unusual capacity, voltage or current. Reconcile the run.', now)
-        const sourceHold = context(s, r.job || m.job)?.hold
-        if (r.phase === 'discharge' && !m.hold && !j.hold && !sourceHold && p.comparable === true)
+        const sourceHold = context(s, r.job || m.job)?.hold || context(s, m.protocol?.job)?.hold
+        const valid = !m.hold && !j.hold && !sourceHold
+        const baseline = r.profile.order === 'DC' && r.cycle === 1
+        if (valid && m.protocol) {
+          m.protocol.completed++
+          m.protocol.complete = m.protocol.completed === r.profile.order.length * r.profile.cycles
+        }
+        if (r.phase === 'discharge' && valid && !baseline && p.comparable === true)
           m.capacity = {
             mah,
             group: text(p.group, 'Comparable discharge method') + ' / ' + a + ' A / ' + r.profile.at,
             at,
           }
-        if (p.hours && !m.hold && !j.hold && !sourceHold) {
-          const hours = value(p.hours, 'wait in hours', 0.001, 10000)
+        const window = r.profile.reviewMax > 0
+        if (valid && (window || p.hours)) {
+          const hours = window ? r.profile.reviewMin / 60 : value(p.hours, 'wait in hours', 0.001, 10000)
           m.wait = {
             job: r.job || j.id,
             kind: r.phase === 'charge' ? 'cooling' : 'rebound',
             start: at,
             due: dueAt(at, hours),
+            ...(window ? { until: dueAt(at, r.profile.reviewMax / 60) } : {}),
           }
         }
       }
@@ -875,10 +1051,11 @@ function moduleAction(s, j, m, act, p, now) {
       m.location = text(p.location, 'Location')
       break
     case 'retention': {
+      must(!activeProtocol(m), 'Finish or cancel the current phase sequence first.')
       ready()
       loose()
       idle()
-      const at = moment(p.at, now)
+      const at = moment(p.at, now, m.protocol ? Date.parse(m.lastPhaseAt) : 0)
       m.retention = null
       must(volt(p.v) > 0, 'A zero baseline requires investigation.')
       m.wait = {
@@ -899,7 +1076,10 @@ function moduleAction(s, j, m, act, p, now) {
       const at = moment(p.at, now, Date.parse(w.start))
       const v = volt(p.v)
       temp(p.temp)
-      if (Date.parse(at) < Date.parse(w.due) || p.confirm !== true || !v) {
+      if (w.kind !== 'retention') m.lastPhaseAt = at
+      const outsideWindow =
+        Date.parse(at) < Date.parse(w.due) || (w.until && Date.parse(at) > Date.parse(w.until))
+      if (outsideWindow || p.confirm !== true || !v) {
         problem(m, 'Reading early, compromised or outside the agreed window', now)
       } else if (w.kind === 'retention') {
         m.retention = { ...w, end: at, endV: v, drop: Math.round(1000 * (w.v - v)) }
@@ -908,14 +1088,23 @@ function moduleAction(s, j, m, act, p, now) {
       invalidate()
       break
     }
+    case 'cancelProtocol':
+      idle()
+      must(activeProtocol(m), 'No unfinished phase sequence.')
+      text(p.reason, 'Reason')
+      m.protocol = m.previousCapacity = m.capacity = null
+      invalidate()
+      break
     case 'cancelWait':
       must(m.wait, 'No pending check.')
       text(p.reason, 'Reason')
+      if (m.wait.until) problem(m, 'Required phase review cancelled', now)
       m.wait = null
       m.retention = null
       invalidate()
       break
     case 'load': {
+      must(!activeProtocol(m), 'Finish or cancel the current phase sequence first.')
       ready()
       loose()
       idle()

@@ -73,6 +73,7 @@ export function service(path = location()) {
       if (!authenticate(req)) return send(401, { error: 'Enter the workshop access key.' })
       if (req.method === 'GET') {
         if (url === '/api/state') return send(200, { state: store.state() })
+        if (url === '/api/audit') return send(200, store.audit())
         if (url === '/api/export') return send(200, { format: 1, state: store.state() })
         if (url === '/api/csv') return send(200, csv(store.state()), 'text/csv')
         if (url === '/api/backup') {

@@ -52,6 +52,7 @@ def run(browser, base, w):
     page.check('[name=start][value=stock]')
     page.check('[name=path][value=fast]')
     field("name", "Test "+str(w))
+    page.get_by_text("Optional details", exact=True).click()
     field("vehicle", "NHW20 simulated")
     field("operator", "Test")
     click("Create job")
@@ -136,6 +137,7 @@ def run(browser, base, w):
         page.check(f'[name=start][value={start}]')
         page.check('[name=path][value=fast]')
         field("name", f"{name} {w}")
+        page.get_by_text("Optional details", exact=True).click()
         field("vehicle", "Synthetic NHW20")
         field("operator", "Training")
         if start == "fault":

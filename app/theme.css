@@ -800,3 +800,55 @@ header a {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+.job-form {
+  width: min(100%, 46rem);
+  margin: auto;
+}
+@media (max-width: 650px) {
+  header .bar {
+    position: relative;
+    padding: 0.25rem 0;
+  }
+  #userbar {
+    width: 100%;
+  }
+  #userbar [data-go='refresh'] {
+    position: absolute;
+    top: 0.25rem;
+    right: 0;
+  }
+  #userbar button,
+  #userbar a {
+    padding: 0.45rem;
+    font-size: 0.875rem;
+  }
+  main.wrap {
+    padding-top: 0.75rem;
+  }
+  main[data-view='today'] .stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.25rem;
+  }
+  main[data-view='today'] .stat {
+    padding: 0.4rem;
+  }
+  main[data-view='today'] .stat b {
+    font-size: 1rem;
+  }
+  main[data-view='today'] .stat small {
+    font-size: 0.75rem;
+  }
+  .finding {
+    gap: 0.3rem;
+    padding: 0.65rem;
+  }
+  .finding > div {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.2rem 0.5rem;
+  }
+  #readings .cols:first-child {
+    grid-template-columns: 1fr 1fr;
+  }
+}

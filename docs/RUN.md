@@ -71,8 +71,10 @@ mkdir -p backups
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 file="bench-$stamp.sqlite"
 docker compose exec -T bench node scripts/store.mjs backup "/tmp/$file"
-docker compose cp "bench:/tmp/$file" "backups/$file"
-docker compose cp "backups/$file" "bench:/tmp/readback-$file"
+(set -C
+  docker compose exec -T bench cat "/tmp/$file" > "backups/$file"
+)
+docker compose exec -T bench sh -c 'set -C; cat > "$1"' sh "/tmp/readback-$file" < "backups/$file"
 docker compose exec -T bench node scripts/store.mjs verify "/tmp/readback-$file"
 docker compose exec -T -e DATA_DIR="/tmp/rehearsal-$stamp" bench node scripts/store.mjs restore "/tmp/readback-$file"
 docker compose exec -T -e DATA_DIR="/tmp/rehearsal-$stamp" bench node scripts/store.mjs verify
@@ -102,7 +104,7 @@ From a clean checkout with Node 24 LTS, `bash scripts/check.sh` runs syntax, dom
 
 ```bash
 docker compose run --build --rm --no-deps -e DATA_DIR=/tmp/unit \
-  -v "$PWD/tests:/srv/tests:ro" bench node --test tests/inventory.test.mjs tests/workshop.test.mjs
+  -v "$PWD/tests:/srv/tests:ro" bench node --test tests/inventory.test.mjs tests/protocol.test.mjs tests/workshop.test.mjs
 bash scripts/compose-smoke.sh
 ```
 
@@ -116,6 +118,9 @@ source ~/.venvs/module-bench-tests/bin/activate
 python3 -m pip install playwright
 python3 -m playwright install chromium
 python3 tests/browser.py
+python3 tests/fast_browser.py
+python3 tests/full_browser.py
+python3 tests/pack_browser.py
 ```
 
 For local development outside Docker use `node app/server.mjs` with Node 24 LTS. Its default database is `data/bench.sqlite` under the current directory. Use an unused port and a disposable `DATA_DIR` for testing. Do not open the same database from separate deployments.
