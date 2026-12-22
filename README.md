@@ -19,6 +19,10 @@ docker compose ps
 
 Open [Module Bench](http://localhost:8787). If already cloned, run the last two commands from the project root. The server binds to loopback by default. See [phone access, persistence and restore](docs/RUN.md) before sharing access.
 
+## First visit
+
+Open [Practice](http://localhost:8787/practice) for a fictional module or pack fault. The amber strip marks the practice workspace. It uses a separate temporary database. Choose **Exit practice** before recording workshop observations.
+
 ## Pick your starting point
 
 | What you have | First action | Evidence to keep |

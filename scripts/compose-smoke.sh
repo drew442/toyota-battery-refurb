@@ -32,6 +32,16 @@ const shelf = await fetch(api+'action',{method:'POST',headers:{'Content-Type':'a
   body:JSON.stringify({token:crypto.randomUUID(),version:1,command:{
     action:'add',job:'shelf',rows:[{label:'Synthetic spare',serial:'000TEST',source:'Training',location:'Bin A'}]}})})
 assert.equal(shelf.status,200)
+const training = 'http://127.0.0.1:8080/practice/api/'
+const headers = {'X-Workshop':'practice','Content-Type':'application/json'}
+const session = await (await fetch(training+'state',{headers})).json()
+assert.equal(session.state.version,0)
+const resultPractice = await fetch(training+'action',{method:'POST',headers,
+  body:JSON.stringify({practice:session.practice,token:crypto.randomUUID(),version:0,command:{
+    action:'add',job:'shelf',rows:[{label:'Practice spare',serial:'000TEST',source:'Training',location:'Bin B'}]}})})
+assert.equal(resultPractice.status,200)
+assert.equal((await resultPractice.json()).state.modules[0].label,'Practice spare')
+assert.deepEqual((await (await fetch(api+'state')).json()).state,(await shelf.json()).state)
 NODE
 stack up -d --force-recreate --wait --wait-timeout 90
 stack exec -T bench node --input-type=module <<'NODE'
@@ -42,6 +52,10 @@ assert.equal(data.state.version,2)
 assert.equal(data.state.modules[0].serial,'000TEST')
 assert.deepEqual(data.state.jobs[0].moduleIds,[])
 assert.equal(data.state.packs.length,0)
+const fresh = await (await fetch('http://127.0.0.1:8080/practice/api/state',{headers:{'X-Workshop':'practice'}})).json()
+assert.equal(fresh.state.version,0)
+assert.deepEqual(fresh.state.modules,[])
+console.log('Practice cleared independently of the persisted workshop.')
 NODE
 stack exec -T bench node scripts/store.mjs backup /tmp/sample.sqlite
 # Round-trip through the host. Container /tmp is a tmpfs that Compose cp can miss.

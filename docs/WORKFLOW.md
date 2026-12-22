@@ -2,6 +2,14 @@
 
 **Choose Add one or scan QR for one module, Paste labels for a batch, or New job for a pack.** One module can appear in many jobs. Save each measurement against the same module.
 
+## Practise before recording real work
+
+Choose **Practise with fictional records** from Jobs. Check for the amber Practice strip. No equipment is needed.
+
+- **Try one module**. Save a made-up identity. Choose **Record screen** and type the fictional observations shown in the form. Choose **Record decision** and explain what still needs checking. Find the result and omissions in **Records → Print report**.
+- **Try a pack fault**. Create the fictional job, record the scan context and a confirmed block. Open **Record review** and describe the fictional numbering. Without a slot record the two identities stay unknown.
+- **Jobs → Start over** clears the shared practice session. **Exit practice** returns to the workshop. The two spaces have separate drafts.
+
 ## 1. Start where you are
 
 **Loose stock.** Check the proposed label against the physical module and edit it if needed. Select **Shelf → Single module or QR** or **Paste labels**. Add as many modules as needed. You do not need a job, a pack or a review form. Select **Screen** and record the readings. Use **Next** to see tests and readings due. Select **Change path** on the module to choose the scope. On the shelf this changes the scope for all loose stock. Start a single job for a different scope on one module.

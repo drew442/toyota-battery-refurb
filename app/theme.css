@@ -852,3 +852,36 @@ header a {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+.practiceBar {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  padding: 0.65rem 4%;
+  background: #ffe4a3;
+  color: #493508;
+}
+.practiceBar a {
+  color: inherit;
+}
+.practice .dialoghead {
+  background: #ffe4a3;
+  color: #493508;
+}
+.practice :focus {
+  scroll-margin-top: 5rem;
+}
+@media print {
+  .practiceBar {
+    position: fixed;
+    background: white;
+  }
+  .practiceBar a {
+    display: none;
+  }
+}

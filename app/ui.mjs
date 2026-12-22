@@ -117,6 +117,29 @@ let s,
   m,
   page = 'home',
   toastTimer
+const practice = location.pathname === '/practice'
+let practiceId
+function scopedStorage(storage) {
+  if (!practice) return storage
+  const scoped = (name) => 'practice/' + practiceId + '/' + name
+  return {
+    getItem: (name) => storage.getItem(scoped(name)),
+    setItem: (name, value) => storage.setItem(scoped(name), value),
+    removeItem: (name) => storage.removeItem(scoped(name)),
+  }
+}
+const tab = scopedStorage(sessionStorage)
+const prefs = scopedStorage(practice ? sessionStorage : localStorage)
+if (practice) {
+  document.title = 'Practice · Module Bench'
+  document.body.classList.add('practice')
+  document
+    .querySelector('header')
+    .insertAdjacentHTML(
+      'beforebegin',
+      '<div class="practiceBar"><strong>Practice · fictional data only</strong><a href="/">Exit practice</a></div>',
+    )
+}
 const key = () => sessionStorage.getItem('bench-key') || ''
 function toast(msg) {
   const t = $('#toast')
@@ -126,9 +149,13 @@ function toast(msg) {
   toastTimer = setTimeout(() => (t.hidden = true), 2300)
 }
 async function api(url, opts = {}) {
-  const res = await fetch('/api/' + url, {
+  const res = await fetch((practice ? '/practice/api/' : '/api/') + url, {
     ...opts,
-    headers: { 'X-Bench-Key': key(), 'X-Workshop': '1', 'Content-Type': 'application/json' },
+    headers: {
+      'X-Bench-Key': key(),
+      'X-Workshop': practice ? 'practice' : '1',
+      'Content-Type': 'application/json',
+    },
   })
   if (res.status === 401) {
     sessionStorage.removeItem('bench-key')
@@ -201,11 +228,21 @@ function activeJob(x) {
   return work && context(s, work.job || x.job)
 }
 async function refresh(initial = false) {
-  s = (await (await api('state')).json()).state
+  const result = await (await api('state')).json()
+  if (practice && !result.practice) throw Error('Cannot open practice. Reload the page.')
+  if (practice && practiceId && result.practice !== practiceId) return location.reload()
+  practiceId = result.practice
+  if (practice && initial) {
+    for (const name of Object.keys(sessionStorage)) {
+      if (name.startsWith('practice/') && !name.startsWith('practice/' + practiceId + '/'))
+        sessionStorage.removeItem(name)
+    }
+  }
+  s = result.state
   if (initial) {
-    const active = byId(s, sessionStorage.getItem('bench-module'))
+    const active = byId(s, tab.getItem('bench-module'))
     if (activeJob(active)) return go('module', active.id)
-    j = context(s, sessionStorage.getItem('bench-job') ?? localStorage.getItem('current'))
+    j = context(s, tab.getItem('bench-job') ?? prefs.getItem('current'))
     page = isShelf() ? 'inventory' : j ? 'today' : 'home'
   }
   refreshCurrent()
@@ -231,11 +268,11 @@ function go(to, id) {
     j = null
     packFocus = id || null
   }
-  if (j) localStorage.setItem('current', j.id)
-  else localStorage.removeItem('current')
-  sessionStorage.setItem('bench-job', j?.id || '')
-  if (m && activeJob(m)) sessionStorage.setItem('bench-module', m.id)
-  else sessionStorage.removeItem('bench-module')
+  if (j) prefs.setItem('current', j.id)
+  else prefs.removeItem('current')
+  tab.setItem('bench-job', j?.id || '')
+  if (m && activeJob(m)) tab.setItem('bench-module', m.id)
+  else tab.removeItem('bench-module')
   page = to
   render()
   window.scrollTo(0, 0)
@@ -293,19 +330,36 @@ function home() {
   const pending = loose.filter((x) => !x.screen && !x.hold).length
   const active = s.modules.filter((x) => x.run || x.wait || x.hold || (x.protocol && !x.protocol.complete))
   return stack(
-    '<div class="split"><h1>Workshop</h1>' + btn('Find serial', 'find') + '</div>',
+    '<div class="split"><h1>' +
+      (practice ? 'Practice' : 'Workshop') +
+      '</h1>' +
+      btn('Find serial', 'find') +
+      '</div>',
+    practice
+      ? stack(
+          muted('Use fictional records. All practice tabs share this session until the server restarts.'),
+          btn('Start over', 'restartPractice', 'text'),
+        )
+      : '<a href="/practice">Practise with fictional records</a>',
     cols(
       card(
         k('Shelf · ' + loose.length + ' loose'),
         h('Test a module'),
         pending ? muted(pending + ' awaiting inspection') : '',
-        row(primary('Add one or scan QR', 'quickSingle'), btn('Paste labels', 'quickBatch')),
+        row(
+          primary(practice ? 'Try one module' : 'Add one or scan QR', 'quickSingle'),
+          btn('Paste labels', 'quickBatch'),
+        ),
         btn('Open bench', 'shelf'),
       ),
       card(
         k('Packs · ' + s.packs.length + ' registered'),
         h('Repair, build or check a pack'),
-        row(primary('New job', 'newJob'), btn('View packs', 'packs')),
+        row(
+          practice ? primary('Try a pack fault', 'tryFault') : '',
+          btn('New job', 'newJob', practice ? '' : 'primary'),
+          btn('View packs', 'packs'),
+        ),
       ),
     ),
     active.length
@@ -351,7 +405,7 @@ function jobForm() {
   return stack(
     '<form class="card stack job-form" id="newjob">' +
       h('New job') +
-      (sessionStorage.getItem(jobDraftKey())
+      (tab.getItem(jobDraftKey())
         ? row(btn('Restore unsaved fields', 'restoreDraft'), btn('Discard draft', 'discardDraft'))
         : '') +
       choice(
@@ -1267,23 +1321,29 @@ function quality() {
 }
 function records() {
   return stack(
-    card(
-      h('Back up the workshop'),
-      muted(
-        'The SQLite file includes every job, event and occupied channel. Save it outside Docker. JSON and CSV are reading copies.',
-      ),
-      row(
-        primary('SQLite backup', 'backup'),
-        btn('Snapshot JSON', 'export'),
-        btn('Event log JSON', 'audit'),
-        btn('CSV', 'csv'),
-        btn('Print report', 'report'),
-      ),
-      muted(
-        'Last backup download requested here · ' +
-          (localStorage.getItem('backup') ? dt(localStorage.getItem('backup')) : 'none'),
-      ),
-    ),
+    practice
+      ? card(
+          h('Practice records'),
+          muted('Temporary session · downloads disabled.'),
+          btn('Print report', 'report'),
+        )
+      : card(
+          h('Back up the workshop'),
+          muted(
+            'The SQLite file includes every job, event and occupied channel. Save it outside Docker. JSON and CSV are reading copies.',
+          ),
+          row(
+            primary('SQLite backup', 'backup'),
+            btn('Snapshot JSON', 'export'),
+            btn('Event log JSON', 'audit'),
+            btn('CSV', 'csv'),
+            btn('Print report', 'report'),
+          ),
+          muted(
+            'Last backup download requested here · ' +
+              (prefs.getItem('backup') ? dt(prefs.getItem('backup')) : 'none'),
+          ),
+        ),
     row(btn('Add job note', 'note'), btn('Find or move module', 'find'), btn('Change path', 'path')),
     isShelf() ? '' : btn('Delete job', 'deleteJob', 'danger', j.id),
     h(isShelf() ? 'Shelf events' : 'Job events'),
@@ -1324,7 +1384,7 @@ function previewReview() {
 }
 function restoreDraft(edit) {
   const entry = $('#entry')
-  const draft = JSON.parse(sessionStorage.getItem(draftKey(edit)) || 'null')
+  const draft = JSON.parse(tab.getItem(draftKey(edit)) || 'null')
   if (!draft) return
   entry.insertAdjacentHTML(
     'afterbegin',
@@ -1334,8 +1394,20 @@ function restoreDraft(edit) {
 function dialog(title, fields, action = '', id = '', submit = 'Save record') {
   stopCamera()
   editing = { action, id, version: s.version, token: crypto.randomUUID() }
-  modal.innerHTML = `<div class="split dialoghead"><h2 id="heading">${esc(title)}</h2>${btn('Close', 'close', 'text')}</div>
+  modal.innerHTML = `<div class="split dialoghead"><h2 id="heading">${practice ? 'Practice · ' : ''}${esc(title)}</h2>${btn('Close', 'close', 'text')}</div>
   <form class="stack" id="entry">${fields}<div id="error" role="alert"></div>${action ? `<button class="primary">${esc(submit)}</button>` : ''}</form>`
+  if (practice) {
+    const hint = {
+      single: 'Try the proposed label. Record a made-up location such as Rack A.',
+      screen:
+        'Fictional example · no concern, 7.6 V, 8 mΩ, 22 °C, group Trial. These are sample observations only.',
+      decision: 'Try Retest. Record what is missing, such as a comparable second reading.',
+      diagnostic: 'Try block 4 and enter “Fictional scan at rest” for the conditions.',
+      review: 'Use a fictional diagram. Try “Slot 1 at marker A, count towards B”.',
+      add: 'Try Fill to create numbered labels, then enter a fictional location.',
+    }[action]
+    if (hint) $('#entry').insertAdjacentHTML('afterbegin', notice(hint, 'warn'))
+  }
   if (action) restoreDraft(editing)
   if (action === 'recheck') previewReview()
   if (action === 'actual') showScanSlot($('#entry'))
@@ -1622,7 +1694,7 @@ function form(a, id) {
           opt(
             'group',
             'Group · same rest, temperature, meter range and contacts',
-            x.screen?.group || localStorage.getItem('group-' + j.id) || '',
+            x.screen?.group || prefs.getItem('group-' + j.id) || '',
           ) +
           '</div>',
         opt('notes', 'Notes · required for concern'),
@@ -2130,7 +2202,7 @@ function report() {
   const list = j.actual?.ids || j.plan?.ids || members(s, j).map((x) => x.id)
   root.innerHTML = stack(
     row(btn('Back', isBench(j) ? 'data' : 'checks'), btn('Print', 'print')),
-    h(j.name + ' · ' + paths[j.path]),
+    h((practice ? 'Practice · Fictional records · ' : '') + j.name + ' · ' + paths[j.path]),
     muted([j.vehicle, j.operator, dt(new Date()), 'Revision ' + s.version].filter(Boolean).join(' · ')),
     j.path === 'fast' ? muted(skipped) : '',
     info({
@@ -2204,6 +2276,26 @@ document.addEventListener('click', async (e) => {
   if (saving) return
   const { go: a, id } = button.dataset
   try {
+    if (practice && a === 'restartPractice') {
+      if (!confirm('Clear fictional records for all practice tabs and start over?')) return
+      await api('restart', {
+        method: 'POST',
+        body: JSON.stringify({ practice: practiceId, version: s.version }),
+      })
+      location.reload()
+      return
+    }
+    if (practice && a === 'tryFault') {
+      go('newJob')
+      if (tab.getItem(jobDraftKey())) {
+        toast('Restore or discard the unsaved practice job first.')
+        return
+      }
+      $('#newjob [name=start][value=fault]').click()
+      $('#newjob [name=fault]').value = 'Fictional warning light'
+      $('#newjob [name=fault]').dispatchEvent(new Event('input', { bubbles: true }))
+      return
+    }
     if (a === 'sameSetup') {
       const phase = button.form.elements.phase.value
       if (!phase) throw Error('Choose the observed phase first.')
@@ -2221,7 +2313,7 @@ document.addEventListener('click', async (e) => {
     if (a === 'restoreDraft') {
       const form = button.form
       const jobDraft = form.id === 'newjob'
-      const fields = JSON.parse(sessionStorage.getItem(jobDraft ? jobDraftKey() : draftKey(editing)) || '{}')
+      const fields = JSON.parse(tab.getItem(jobDraft ? jobDraftKey() : draftKey(editing)) || '{}')
       for (const field of form.elements) {
         if (field.type === 'radio') field.checked = fields[field.name] === field.value
         else if (field.type === 'checkbox') field.checked = false
@@ -2260,7 +2352,7 @@ document.addEventListener('click', async (e) => {
       return
     }
     if (a === 'discardDraft') {
-      sessionStorage.removeItem(button.form.id === 'newjob' ? jobDraftKey() : draftKey(editing))
+      tab.removeItem(button.form.id === 'newjob' ? jobDraftKey() : draftKey(editing))
       button.parentElement.remove()
       return
     }
@@ -2397,7 +2489,7 @@ document.addEventListener('click', async (e) => {
         { backup: 'sqlite', csv: 'csv', export: 'json', audit: 'json' }[a]
       link.click()
       setTimeout(() => URL.revokeObjectURL(link.href), 30000)
-      if (a === 'backup') localStorage.setItem('backup', new Date().toISOString())
+      if (a === 'backup') prefs.setItem('backup', new Date().toISOString())
       render()
       return
     }
@@ -2486,11 +2578,11 @@ document.addEventListener('input', (e) => {
 })
 document.addEventListener('input', (event) => {
   if (event.target.form?.id === 'newjob') {
-    sessionStorage.setItem(jobDraftKey(), JSON.stringify(Object.fromEntries(new FormData(event.target.form))))
+    tab.setItem(jobDraftKey(), JSON.stringify(Object.fromEntries(new FormData(event.target.form))))
     return
   }
   if (event.target.form?.id !== 'entry' || !editing?.action) return
-  sessionStorage.setItem(draftKey(editing), JSON.stringify(Object.fromEntries(new FormData($('#entry')))))
+  tab.setItem(draftKey(editing), JSON.stringify(Object.fromEntries(new FormData($('#entry')))))
 })
 
 document.addEventListener('keydown', (event) => {
@@ -2566,15 +2658,15 @@ document.addEventListener('submit', async (e) => {
     const response = await (
       await api('action', {
         method: 'POST',
-        body: JSON.stringify({ version: edit.version, token: edit.token, command }),
+        body: JSON.stringify({ practice: practiceId, version: edit.version, token: edit.token, command }),
       })
     ).json()
-    sessionStorage.removeItem(creating ? jobDraftKey() : draftKey(edit))
+    tab.removeItem(creating ? jobDraftKey() : draftKey(edit))
     s = response.state
     j = context(s, command.action === 'job' ? response.focus : j?.id)
     if (modal.open) modal.close()
     if (edit.action === 'screen' && data.group && !byId(s, edit.id).hold)
-      localStorage.setItem('group-' + j.id, data.group)
+      prefs.setItem('group-' + j.id, data.group)
     if (['deleteJob', 'restoreJob'].includes(edit.action)) go('home')
     else if (edit.action === 'newPack') go('slots', response.focus)
     else if (edit.action === 'singleJob') go('job', response.focus)
@@ -2614,10 +2706,10 @@ document.addEventListener('submit', async (e) => {
     toast('Saved ' + (m ? m.label + ' · ' : '') + 'revision ' + s.version)
   } catch (error) {
     if (error.status === 409 && creating) {
-      sessionStorage.setItem(jobDraftKey(), JSON.stringify(data))
+      tab.setItem(jobDraftKey(), JSON.stringify(data))
       errors(Error('Workshop changed. Refresh and restore the unsaved fields to review the latest pack.'))
     } else if (error.status === 409) {
-      sessionStorage.setItem(draftKey(edit), JSON.stringify(data))
+      tab.setItem(draftKey(edit), JSON.stringify(data))
       errors(
         Error(
           'Another tab saved first. Close this form, refresh, then reopen and restore the draft. Check the latest evidence before confirming.',

@@ -1,6 +1,6 @@
 # Current work
 
-**Next check — first use on a physical phone.** Use synthetic stock and a private HTTPS route. Preserve the running workshop.
+**Next check — first use on a physical phone.** Open **/practice** on a private HTTPS route with fictional labels. Preserve the running workshop.
 
 ## Bench references
 
@@ -19,12 +19,13 @@ The reference page opens in its own tab. Physical phone and instrument checks re
 
 ## Rehearsal results
 
-- Node 24 passed 32 tests. Coverage includes the previous snapshot format, 33 identities, duplicate rejection, method boundaries, interrupted attempts, locked slots, a custom block map, simultaneous channels, corrections, audit events and populated backup recovery.
-- Chromium passed all four scripts at 360 and 1366 CSS pixels. An empty workshop supports direct single intake, batch entry, a three-module Fast pass, a fourth module on hold, decision review and interrupted intake recovery. The camera test uses a synthetic stream. The Full run recorded two simulated cycles on B3, review windows, a 200 mAh gain, retention, load and an individual decision.
+- Node 24 passed 34 tests. Coverage includes the previous snapshot format, 33 identities, duplicate rejection, method boundaries, interrupted attempts, locked slots, a custom block map, simultaneous channels, corrections, audit events and populated backup recovery.
+- Chromium passed all five scripts at 360 and 1366 CSS pixels. An empty workshop supports direct single intake, batch entry, a three-module Fast pass, a fourth module on hold, decision review and interrupted intake recovery. The camera test uses a synthetic stream. The Full run recorded two simulated cycles on B3, review windows, a 200 mAh gain, retention, load and an individual decision.
 - Chromium resumed the active module after reload during a phase, after its end and during review. A second tab recorded the observation. The original tab kept the old draft out of the next phase. Both widths showed early, within-window and late timing against the entered observation time. The server preserved a held observation through a rejected attempt to resolve the hold.
 - An existing 21-slot repair used linked donors, pair suggestions, an independent map, replacements in block 4 and the unpaired position, and a report. The initial map used synthetic API submissions. Two donor selections preserved the other 19 positions. The independent entry test caught a swap at slots 8 and 21, rejected an unknown serial and a duplicate, read one synthetic camera QR and resumed at slot 9 after reload. The remaining serials used keyboard input. A separate browser exercise covered a 28-slot build sheet, verification and a recurring fault.
 - A fault job kept the original block 4 IDs through a substitution and showed the replacement separately. Chromium traced a returning block 14 fault on a 28-slot build at both widths. The HTTP tests covered reversed block order, a stale layout and an unplaced build sheet entry across job linking, deletion and a physical move.
-- Isolated Compose in WSL passed recreation and clean restore. The normal service was already healthy. No operator volume was used for the rehearsal. These additions use the existing SQLite schema.
+- The touch-browser practice exercise recorded a module decision and a pack fault, reset the practice database and recovered the separate workshop draft. HTTP tests rejected stale practice sessions and cross-workspace writes. The same private host, origin and access key checks applied to both workspaces.
+- Isolated Compose in WSL passed recreation and clean restore. The same fictional serial existed independently in both spaces. Recreation cleared practice and kept the workshop snapshot. The normal service was already healthy. No operator volume was used for the rehearsal. These additions use the existing SQLite schema.
 - Existing repair jobs lack a snapshot of the opening slots. A source label match is only a lead. Build sheet registrations without a recorded placement or move are listed separately from loose stock, including old records.
 - A physical phone and a first-time operator remain untested. The running service had no configured private hostname during this check. Observe intake, the return from a saved phase, actual slot confirmation and recovery from a missed check before claiming physical acceptance.
 

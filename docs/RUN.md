@@ -15,6 +15,10 @@ Open [http://localhost:8787](http://localhost:8787) on the host. The default nam
 
 Check `docker compose logs --tail 100 bench` on failure. Keep real records in the Linux volume. Standard `docker compose stop` and `docker compose start` preserve it. Do not use volume removal, Docker resets or volume pruning. Back up before an upgrade. The SQLite file is private, unencrypted workshop data. Keep the host and backups protected.
 
+## Temporary practice
+
+Open [Practice](http://localhost:8787/practice) or use the same path on the private HTTPS host. All practice tabs and devices on this service share one in-memory SQLite database. A container restart or confirmed **Jobs → Start over** clears the session. A stale practice tab must reload. The same access and origin checks apply to both workspaces. Practice has no database, JSON or CSV downloads. Printed practice reports are marked fictional. Use only synthetic records, including QR codes.
+
 ## Phone access
 
 Loopback is local to each device. Opening localhost on a phone will not reach the computer. Keep the published port on 127.0.0.1. Use a private HTTPS reverse proxy with access limited to the operator. Do not forward this service to the public internet.
@@ -104,11 +108,11 @@ From a clean checkout with Node 24 LTS, `bash scripts/check.sh` runs syntax, dom
 
 ```bash
 docker compose run --build --rm --no-deps -e DATA_DIR=/tmp/unit \
-  -v "$PWD/tests:/srv/tests:ro" bench node --test tests/inventory.test.mjs tests/protocol.test.mjs tests/workshop.test.mjs
+  -v "$PWD/tests:/srv/tests:ro" bench node --test tests/inventory.test.mjs tests/practice.test.mjs tests/protocol.test.mjs tests/workshop.test.mjs
 bash scripts/compose-smoke.sh
 ```
 
-The smoke script allocates a dedicated Compose project and new volume, checks an empty database, writes a synthetic job and an independent shelf module, recreates the container and verifies backup and restore. It removes only its own test resources. Set `CHECK_PORT` if 18787 is occupied.
+The smoke script allocates a dedicated Compose project and new volume, checks an empty database, writes a synthetic job and an independent shelf module, reuses a synthetic serial in practice, recreates the container, checks that only practice was cleared and verifies backup and restore. It removes only its own test resources. Set `CHECK_PORT` if 18787 is occupied.
 
 The optional browser test uses temporary storage at 360 and 1366 CSS pixels. It requires Python Playwright. Set `CHROME` to an existing compatible Chromium executable if needed. The following example installs only the test dependencies in a separate environment.
 
@@ -121,6 +125,7 @@ python3 tests/browser.py
 python3 tests/fast_browser.py
 python3 tests/full_browser.py
 python3 tests/pack_browser.py
+python3 tests/practice_browser.py
 ```
 
 For local development outside Docker use `node app/server.mjs` with Node 24 LTS. Its default database is `data/bench.sqlite` under the current directory. Use an unused port and a disposable `DATA_DIR` for testing. Do not open the same database from separate deployments.
